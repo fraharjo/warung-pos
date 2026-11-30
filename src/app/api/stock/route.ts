@@ -1,13 +1,19 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
+import { AppError } from "@/lib/errors";
 import { handleApiError, requireAdmin } from "@/lib/api-helpers";
-import type { AdjustStockInput } from "@/lib/types";
+import { verifySameOrigin } from "@/lib/security";
+import {
+  clampLimit,
+  parseJsonBody,
+  validateAdjustStockInput,
+} from "@/lib/validation";
 
 export async function GET(request: Request) {
   try {
     await requireAdmin();
     const { searchParams } = new URL(request.url);
-    const limit = Math.min(200, Math.max(10, Number(searchParams.get("limit")) || 50));
+    const limit = clampLimit(searchParams.get("limit"), 50, 10, 200);
     const db = getDb();
     const [menus, logs] = await Promise.all([
       db.listMenus(true),
@@ -24,18 +30,22 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
+    verifySameOrigin(request);
     const admin = await requireAdmin();
-    const body = (await request.json()) as
-      | AdjustStockInput
-      | { items: AdjustStockInput[] };
+    const body = await parseJsonBody(request);
 
     const db = getDb();
     if ("items" in body && Array.isArray(body.items)) {
-      const updated = await db.adjustStockBatch(body.items, admin);
+      if (body.items.length === 0 || body.items.length > 200) {
+        throw new AppError("Jumlah item stok tidak valid", 400);
+      }
+      const items = body.items.map(validateAdjustStockInput);
+      const updated = await db.adjustStockBatch(items, admin);
       return NextResponse.json({ menus: updated });
     }
 
-    const updated = await db.adjustStock(body as AdjustStockInput, admin);
+    const input = validateAdjustStockInput(body);
+    const updated = await db.adjustStock(input, admin);
     return NextResponse.json({ menu: updated });
   } catch (err) {
     return handleApiError(err);

@@ -17,13 +17,26 @@ import type {
   UserRecord,
 } from "../types";
 
+export interface RateLimitResult {
+  allowed: boolean;
+  retryAfterSec: number;
+}
+
 export interface DatabaseAdapter {
   // Users & Auth
   findUserByUsername(username: string): Promise<UserRecord | null>;
+  findUserById(id: number): Promise<UserRecord | null>;
   listUsers(): Promise<User[]>;
   createUser(input: CreateUserInput): Promise<User>;
   updateUser(id: number, input: UpdateUserInput, actorId: number): Promise<User>;
   deleteUser(id: number, actorId: number): Promise<void>;
+
+  // Security / Rate Limiting
+  checkRateLimit(
+    key: string,
+    maxAttempts: number,
+    windowMs: number
+  ): Promise<RateLimitResult>;
 
   // Categories
   listCategories(): Promise<CategoryItem[]>;

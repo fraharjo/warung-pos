@@ -2,7 +2,16 @@ import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { getTodayWIB } from "@/lib/format";
 import { handleApiError, requireAuth } from "@/lib/api-helpers";
-import type { CreateOrderInput, OrderStatus } from "@/lib/types";
+import { enforceRateLimit, getClientIp, verifySameOrigin } from "@/lib/security";
+import {
+  clampLimit,
+  parseJsonBody,
+  validateCreateOrderInput,
+  validateDateParam,
+  validateOrderStatus,
+} from "@/lib/validation";
+
+const WINDOW_15_MIN = 15 * 60 * 1000;
 
 export async function GET(request: Request) {
   try {
@@ -13,14 +22,14 @@ export async function GET(request: Request) {
     // Kasir hanya bisa lihat pesanan hari ini; Admin bisa filter rentang tanggal bebas
     const dateFrom =
       user.role === "admin"
-        ? searchParams.get("dateFrom") || today
+        ? validateDateParam(searchParams.get("dateFrom"), today)
         : today;
     const dateTo =
       user.role === "admin"
-        ? searchParams.get("dateTo") || today
+        ? validateDateParam(searchParams.get("dateTo"), today)
         : today;
-    const statusParam = (searchParams.get("status") || "all") as OrderStatus | "all";
-    const limit = Number(searchParams.get("limit")) || 200;
+    const statusParam = validateOrderStatus(searchParams.get("status"));
+    const limit = clampLimit(searchParams.get("limit"), 200, 1, 500);
 
     const orders = await getDb().listOrders({
       dateFrom,
@@ -37,9 +46,19 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
+    verifySameOrigin(request);
     const user = await requireAuth();
-    const body = (await request.json()) as CreateOrderInput;
-    const order = await getDb().createOrder(body, user);
+
+    await enforceRateLimit({
+      key: `order:create:${getClientIp(request)}:${user.userId}`,
+      maxAttempts: 120,
+      windowMs: WINDOW_15_MIN,
+      message: "Terlalu banyak transaksi dalam waktu singkat. Coba sebentar lagi.",
+    });
+
+    const body = await parseJsonBody(request);
+    const input = validateCreateOrderInput(body);
+    const order = await getDb().createOrder(input, user);
     return NextResponse.json({ order }, { status: 201 });
   } catch (err) {
     return handleApiError(err);

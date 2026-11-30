@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { handleApiError, requireAdmin, requireAuth } from "@/lib/api-helpers";
+import { verifySameOrigin } from "@/lib/security";
+import { parseJsonBody } from "@/lib/validation";
 
 export async function GET() {
   try {
@@ -14,9 +16,11 @@ export async function GET() {
 
 export async function POST(request: Request) {
   try {
+    verifySameOrigin(request);
     await requireAdmin();
-    const body = (await request.json()) as { name?: string };
-    const category = await getDb().createCategory(body.name ?? "");
+    const body = await parseJsonBody(request);
+    const name = typeof body.name === "string" ? body.name : "";
+    const category = await getDb().createCategory(name);
     return NextResponse.json({ category }, { status: 201 });
   } catch (err) {
     return handleApiError(err);

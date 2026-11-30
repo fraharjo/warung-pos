@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { getDb, getDbMode } from "@/lib/db";
 import { handleApiError, requireAdmin, requireAuth } from "@/lib/api-helpers";
-import type { StoreSettings } from "@/lib/types";
+import { verifySameOrigin } from "@/lib/security";
+import { parseJsonBody, validateUpdateSettingsInput } from "@/lib/validation";
 
 export async function GET() {
   try {
@@ -15,9 +16,11 @@ export async function GET() {
 
 export async function PATCH(request: Request) {
   try {
+    verifySameOrigin(request);
     await requireAdmin();
-    const body = (await request.json()) as Partial<StoreSettings>;
-    const settings = await getDb().updateSettings(body);
+    const body = await parseJsonBody(request);
+    const input = validateUpdateSettingsInput(body);
+    const settings = await getDb().updateSettings(input);
     return NextResponse.json({ settings });
   } catch (err) {
     return handleApiError(err);

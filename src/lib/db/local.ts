@@ -23,7 +23,7 @@ import type {
   User,
   UserRecord,
 } from "../types";
-import type { DatabaseAdapter } from "./interface";
+import type { DatabaseAdapter, RateLimitResult } from "./interface";
 import {
   DEFAULT_CATEGORIES,
   DEFAULT_MENUS,
@@ -124,8 +124,9 @@ function buildInitialData(): LocalStoreData {
 }
 
 export class LocalJsonDatabase implements DatabaseAdapter {
-  readonly adapterVersion = 6;
+  readonly adapterVersion = 7;
   private writeQueue: Promise<unknown> = Promise.resolve();
+  private rateLimits = new Map<string, { count: number; resetAt: number }>();
 
   private async readData(): Promise<LocalStoreData> {
     try {
@@ -160,6 +161,27 @@ export class LocalJsonDatabase implements DatabaseAdapter {
     const data = await this.readData();
     const normalized = username.trim().toLowerCase();
     return data.users.find((u) => u.username.toLowerCase() === normalized) ?? null;
+  }
+
+  async findUserById(id: number): Promise<UserRecord | null> {
+    const data = await this.readData();
+    return data.users.find((u) => u.id === id) ?? null;
+  }
+
+  async checkRateLimit(
+    key: string,
+    maxAttempts: number,
+    windowMs: number
+  ): Promise<RateLimitResult> {
+    const now = Date.now();
+    const existing = this.rateLimits.get(key);
+    if (!existing || existing.resetAt <= now) {
+      this.rateLimits.set(key, { count: 1, resetAt: now + windowMs });
+      return { allowed: true, retryAfterSec: Math.ceil(windowMs / 1000) };
+    }
+    existing.count += 1;
+    const retryAfterSec = Math.max(1, Math.ceil((existing.resetAt - now) / 1000));
+    return { allowed: existing.count <= maxAttempts, retryAfterSec };
   }
 
   async listUsers(): Promise<User[]> {
@@ -214,17 +236,23 @@ export class LocalJsonDatabase implements DatabaseAdapter {
         }
       }
 
+      let credentialsChanged = false;
       if (input.name !== undefined && input.name.trim()) {
         user.name = input.name.trim();
       }
-      if (input.role !== undefined) {
+      if (input.role !== undefined && input.role !== user.role) {
         user.role = input.role;
+        credentialsChanged = true;
       }
       if (input.password !== undefined && input.password.length > 0) {
         if (input.password.length < 4) {
           throw new AppError("Password minimal 4 karakter", 400);
         }
         user.passwordHash = hashPassword(input.password);
+        credentialsChanged = true;
+      }
+      if (credentialsChanged) {
+        user.passwordChangedAt = new Date().toISOString();
       }
 
       return stripPassword(user);

@@ -1,0 +1,327 @@
+import { AppError } from "./errors";
+import type {
+  AdjustStockInput,
+  CreateMenuInput,
+  CreateOrderInput,
+  CreateUserInput,
+  OrderStatus,
+  PaymentMethod,
+  StoreSettings,
+  UpdateMenuInput,
+  UpdateUserInput,
+  UserRole,
+} from "./types";
+
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export async function parseJsonBody(
+  request: Request
+): Promise<Record<string, unknown>> {
+  let raw: unknown;
+  try {
+    raw = await request.json();
+  } catch {
+    throw new AppError("Format body JSON tidak valid", 400);
+  }
+  if (!isRecord(raw)) {
+    throw new AppError("Body JSON harus berupa objek", 400);
+  }
+  return raw;
+}
+
+export function validateDateParam(value: string | null, fallback: string): string {
+  if (!value) return fallback;
+  if (!DATE_RE.test(value)) {
+    throw new AppError("Format tanggal harus YYYY-MM-DD", 400);
+  }
+  return value;
+}
+
+export function clampLimit(
+  raw: string | null,
+  defaultVal: number,
+  minVal: number,
+  maxVal: number
+): number {
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed <= 0) return defaultVal;
+  return Math.min(maxVal, Math.max(minVal, Math.trunc(parsed)));
+}
+
+export function validateOrderStatus(raw: string | null): OrderStatus | "all" {
+  if (!raw || raw === "all") return "all";
+  if (raw === "completed" || raw === "cancelled") return raw;
+  throw new AppError("Status pesanan tidak valid", 400);
+}
+
+export function validateLoginInput(body: Record<string, unknown>): {
+  username: string;
+  password: string;
+} {
+  const username = typeof body.username === "string" ? body.username.trim() : "";
+  const password = typeof body.password === "string" ? body.password : "";
+  if (!username || !password) {
+    throw new AppError("Username dan password wajib diisi", 400);
+  }
+  if (username.length > 64 || password.length > 128) {
+    throw new AppError("Username atau password terlalu panjang", 400);
+  }
+  return { username, password };
+}
+
+export function validateCreateOrderInput(
+  body: Record<string, unknown>
+): CreateOrderInput {
+  const paymentMethod = body.paymentMethod;
+  if (paymentMethod !== "cash" && paymentMethod !== "qris") {
+    throw new AppError("Metode pembayaran harus cash atau qris", 400);
+  }
+
+  const amountPaid =
+    typeof body.amountPaid === "number" && Number.isFinite(body.amountPaid)
+      ? body.amountPaid
+      : 0;
+  if (amountPaid < 0 || amountPaid > 1_000_000_000) {
+    throw new AppError("Nominal pembayaran tidak valid", 400);
+  }
+
+  if (!Array.isArray(body.items) || body.items.length === 0) {
+    throw new AppError("Pesanan minimal harus memiliki 1 menu", 400);
+  }
+  if (body.items.length > 100) {
+    throw new AppError("Maksimal 100 baris item per pesanan", 400);
+  }
+
+  const items: Array<{ menuId: number; quantity: number }> = [];
+  for (const item of body.items) {
+    if (!isRecord(item)) {
+      throw new AppError("Format item pesanan tidak valid", 400);
+    }
+    const menuId = Number(item.menuId);
+    const quantity = Number(item.quantity);
+    if (!Number.isInteger(menuId) || menuId <= 0) {
+      throw new AppError("ID menu pada pesanan tidak valid", 400);
+    }
+    if (!Number.isInteger(quantity) || quantity <= 0 || quantity > 999) {
+      throw new AppError("Jumlah item harus antara 1 sampai 999", 400);
+    }
+    items.push({ menuId, quantity });
+  }
+
+  const customerName =
+    typeof body.customerName === "string"
+      ? body.customerName.trim().slice(0, 80)
+      : undefined;
+  const notes =
+    typeof body.notes === "string" ? body.notes.trim().slice(0, 300) : undefined;
+
+  return {
+    customerName,
+    paymentMethod: paymentMethod as PaymentMethod,
+    amountPaid,
+    notes,
+    items,
+  };
+}
+
+export function validateCreateMenuInput(
+  body: Record<string, unknown>
+): CreateMenuInput {
+  const name = typeof body.name === "string" ? body.name.trim() : "";
+  if (!name || name.length > 80) {
+    throw new AppError("Nama menu wajib diisi (maksimal 80 karakter)", 400);
+  }
+  const category = typeof body.category === "string" ? body.category.trim() : "";
+  if (!category || category.length > 50) {
+    throw new AppError("Kategori menu wajib diisi", 400);
+  }
+  const price = Number(body.price);
+  if (!Number.isFinite(price) || price < 0 || price > 100_000_000) {
+    throw new AppError("Harga menu tidak valid", 400);
+  }
+  const trackStock = Boolean(body.trackStock);
+  const stock =
+    body.stock !== undefined ? Number(body.stock) : 0;
+  if (!Number.isFinite(stock) || stock < 0 || stock > 100_000) {
+    throw new AppError("Stok awal tidak valid", 400);
+  }
+  const sortOrder =
+    body.sortOrder !== undefined ? Number(body.sortOrder) : undefined;
+  if (sortOrder !== undefined && (!Number.isFinite(sortOrder) || sortOrder < 0 || sortOrder > 10_000)) {
+    throw new AppError("Urutan menu tidak valid", 400);
+  }
+
+  return {
+    name,
+    category,
+    price: Math.round(price),
+    trackStock,
+    stock: Math.trunc(stock),
+    sortOrder: sortOrder !== undefined ? Math.trunc(sortOrder) : undefined,
+  };
+}
+
+export function validateUpdateMenuInput(
+  body: Record<string, unknown>
+): UpdateMenuInput {
+  const out: UpdateMenuInput = {};
+  if (body.name !== undefined) {
+    if (typeof body.name !== "string" || !body.name.trim() || body.name.trim().length > 80) {
+      throw new AppError("Nama menu tidak valid (maksimal 80 karakter)", 400);
+    }
+    out.name = body.name.trim();
+  }
+  if (body.category !== undefined) {
+    if (typeof body.category !== "string" || !body.category.trim() || body.category.trim().length > 50) {
+      throw new AppError("Kategori menu tidak valid", 400);
+    }
+    out.category = body.category.trim();
+  }
+  if (body.price !== undefined) {
+    const price = Number(body.price);
+    if (!Number.isFinite(price) || price < 0 || price > 100_000_000) {
+      throw new AppError("Harga menu tidak valid", 400);
+    }
+    out.price = Math.round(price);
+  }
+  if (body.trackStock !== undefined) {
+    out.trackStock = Boolean(body.trackStock);
+  }
+  if (body.isActive !== undefined) {
+    out.isActive = Boolean(body.isActive);
+  }
+  if (body.sortOrder !== undefined) {
+    const sortOrder = Number(body.sortOrder);
+    if (!Number.isFinite(sortOrder) || sortOrder < 0 || sortOrder > 10_000) {
+      throw new AppError("Urutan menu tidak valid", 400);
+    }
+    out.sortOrder = Math.trunc(sortOrder);
+  }
+  return out;
+}
+
+export function validateAdjustStockInput(
+  raw: unknown
+): AdjustStockInput {
+  if (!isRecord(raw)) {
+    throw new AppError("Format data stok tidak valid", 400);
+  }
+  const menuId = Number(raw.menuId);
+  const changeAmount = Number(raw.changeAmount);
+  const reason = raw.reason;
+  if (!Number.isInteger(menuId) || menuId <= 0) {
+    throw new AppError("ID menu tidak valid", 400);
+  }
+  if (!Number.isInteger(changeAmount) || changeAmount === 0 || Math.abs(changeAmount) > 100_000) {
+    throw new AppError("Perubahan stok harus bilangan bulat bukan nol", 400);
+  }
+  if (reason !== "restock" && reason !== "adjustment") {
+    throw new AppError("Alasan perubahan stok tidak valid", 400);
+  }
+  const note =
+    typeof raw.note === "string" ? raw.note.trim().slice(0, 200) : undefined;
+
+  return { menuId, changeAmount, reason, note };
+}
+
+export function validateCreateUserInput(
+  body: Record<string, unknown>
+): CreateUserInput {
+  const username = typeof body.username === "string" ? body.username.trim() : "";
+  const name = typeof body.name === "string" ? body.name.trim() : "";
+  const password = typeof body.password === "string" ? body.password : "";
+  const role = body.role;
+
+  if (!username || username.length < 3 || username.length > 40) {
+    throw new AppError("Username harus 3–40 karakter", 400);
+  }
+  if (!/^[a-zA-Z0-9._-]+$/.test(username)) {
+    throw new AppError("Username hanya boleh huruf, angka, titik, garis bawah, atau strip", 400);
+  }
+  if (!name || name.length > 80) {
+    throw new AppError("Nama lengkap wajib diisi (maksimal 80 karakter)", 400);
+  }
+  if (!password || password.length < 4 || password.length > 128) {
+    throw new AppError("Password harus 4–128 karakter", 400);
+  }
+  if (role !== "admin" && role !== "kasir") {
+    throw new AppError("Role harus admin atau kasir", 400);
+  }
+  return { username, name, password, role: role as UserRole };
+}
+
+export function validateUpdateUserInput(
+  body: Record<string, unknown>
+): UpdateUserInput {
+  const out: UpdateUserInput = {};
+  if (body.name !== undefined) {
+    if (typeof body.name !== "string" || !body.name.trim() || body.name.trim().length > 80) {
+      throw new AppError("Nama lengkap tidak valid (maksimal 80 karakter)", 400);
+    }
+    out.name = body.name.trim();
+  }
+  if (body.role !== undefined) {
+    if (body.role !== "admin" && body.role !== "kasir") {
+      throw new AppError("Role harus admin atau kasir", 400);
+    }
+    out.role = body.role as UserRole;
+  }
+  if (body.password !== undefined && body.password !== "") {
+    if (typeof body.password !== "string" || body.password.length < 4 || body.password.length > 128) {
+      throw new AppError("Password harus 4–128 karakter", 400);
+    }
+    out.password = body.password;
+  }
+  return out;
+}
+
+export function validateUpdateSettingsInput(
+  body: Record<string, unknown>
+): Partial<StoreSettings> {
+  const out: Partial<StoreSettings> = {};
+  if (body.storeName !== undefined) {
+    if (typeof body.storeName !== "string" || !body.storeName.trim() || body.storeName.trim().length > 80) {
+      throw new AppError("Nama toko tidak valid (maksimal 80 karakter)", 400);
+    }
+    out.storeName = body.storeName.trim();
+  }
+  if (body.storeAddress !== undefined) {
+    if (typeof body.storeAddress !== "string" || body.storeAddress.length > 200) {
+      throw new AppError("Alamat toko maksimal 200 karakter", 400);
+    }
+    out.storeAddress = body.storeAddress.trim();
+  }
+  if (body.storePhone !== undefined) {
+    if (typeof body.storePhone !== "string" || body.storePhone.length > 40) {
+      throw new AppError("Nomor telepon maksimal 40 karakter", 400);
+    }
+    out.storePhone = body.storePhone.trim();
+  }
+  if (body.receiptFooter !== undefined) {
+    if (typeof body.receiptFooter !== "string" || body.receiptFooter.length > 200) {
+      throw new AppError("Footer struk maksimal 200 karakter", 400);
+    }
+    out.receiptFooter = body.receiptFooter.trim();
+  }
+  if (body.storeLogo !== undefined) {
+    if (typeof body.storeLogo !== "string") {
+      throw new AppError("Format logo tidak valid", 400);
+    }
+    const logo = body.storeLogo.trim();
+    if (logo.length > 500_000) {
+      throw new AppError("Ukuran logo terlalu besar (maksimal ~350KB)", 400);
+    }
+    if (
+      logo &&
+      !/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/.test(logo)
+    ) {
+      throw new AppError("Logo harus berupa gambar PNG, JPEG, atau WebP", 400);
+    }
+    out.storeLogo = logo;
+  }
+  return out;
+}

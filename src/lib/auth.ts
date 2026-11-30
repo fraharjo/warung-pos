@@ -6,10 +6,14 @@ export const SESSION_COOKIE_NAME = "warung_pos_session";
 const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 7; // 7 hari
 
 function getAuthSecret(): string {
-  return (
-    process.env.AUTH_SECRET ||
-    "warung-pos-local-dev-secret-change-in-production"
-  );
+  const secret = process.env.AUTH_SECRET?.trim();
+  if (secret) return secret;
+  if (process.env.NODE_ENV === "production") {
+    throw new Error(
+      "AUTH_SECRET environment variable wajib diatur di mode production"
+    );
+  }
+  return "warung-pos-local-dev-secret-change-in-production";
 }
 
 export function hashPassword(password: string): string {
@@ -29,13 +33,16 @@ export function verifyPassword(password: string, storedHash: string): boolean {
 }
 
 interface SessionPayload extends SessionUser {
+  iat: number;
   exp: number;
 }
 
 export function signSessionToken(user: SessionUser): string {
+  const now = Date.now();
   const payload: SessionPayload = {
     ...user,
-    exp: Date.now() + SESSION_MAX_AGE_SECONDS * 1000,
+    iat: now,
+    exp: now + SESSION_MAX_AGE_SECONDS * 1000,
   };
   const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString(
     "base64url"
@@ -47,7 +54,9 @@ export function signSessionToken(user: SessionUser): string {
   return `${encoded}.${signature}`;
 }
 
-export function verifySessionToken(token: string): SessionUser | null {
+function parseSessionToken(
+  token: string
+): { user: SessionUser; iat: number } | null {
   try {
     const parts = token.split(".");
     if (parts.length !== 2) return null;
@@ -64,27 +73,58 @@ export function verifySessionToken(token: string): SessionUser | null {
 
     const payload = JSON.parse(
       Buffer.from(encoded, "base64url").toString("utf8")
-    ) as SessionPayload;
+    ) as Partial<SessionPayload>;
 
     if (!payload.exp || Date.now() > payload.exp) return null;
-    if (!payload.userId || !payload.username || !payload.role) return null;
+    if (!payload.userId || !payload.username || !payload.role || !payload.name) {
+      return null;
+    }
 
     return {
-      userId: payload.userId,
-      username: payload.username,
-      name: payload.name,
-      role: payload.role,
+      user: {
+        userId: payload.userId,
+        username: payload.username,
+        name: payload.name,
+        role: payload.role,
+      },
+      iat: typeof payload.iat === "number" ? payload.iat : 0,
     };
   } catch {
     return null;
   }
 }
 
+export function verifySessionToken(token: string): SessionUser | null {
+  return parseSessionToken(token)?.user ?? null;
+}
+
 export async function getSession(): Promise<SessionUser | null> {
   const cookieStore = await cookies();
   const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
   if (!token) return null;
-  return verifySessionToken(token);
+
+  const parsed = parseSessionToken(token);
+  if (!parsed) return null;
+
+  // Validasi ke database agar akun yang dihapus, berubah role, atau ganti password langsung logout
+  const { getDb } = await import("./db");
+  const dbUser = await getDb().findUserById(parsed.user.userId);
+  if (!dbUser) return null;
+  if (dbUser.role !== parsed.user.role) return null;
+
+  if (dbUser.passwordChangedAt) {
+    const changedAtMs = new Date(dbUser.passwordChangedAt).getTime();
+    if (!Number.isNaN(changedAtMs) && parsed.iat < changedAtMs) {
+      return null;
+    }
+  }
+
+  return {
+    userId: dbUser.id,
+    username: dbUser.username,
+    name: dbUser.name,
+    role: dbUser.role,
+  };
 }
 
 export async function setSessionCookie(user: SessionUser): Promise<void> {

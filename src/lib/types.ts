@@ -24,6 +24,7 @@ export interface User {
 
 export interface UserRecord extends User {
   passwordHash: string;
+  passwordChangedAt?: string | null;
 }
 
 export interface SessionUser {

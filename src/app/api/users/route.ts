@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { handleApiError, requireAdmin } from "@/lib/api-helpers";
-import type { CreateUserInput } from "@/lib/types";
+import { verifySameOrigin } from "@/lib/security";
+import { parseJsonBody, validateCreateUserInput } from "@/lib/validation";
 
 export async function GET() {
   try {
@@ -15,9 +16,11 @@ export async function GET() {
 
 export async function POST(request: Request) {
   try {
+    verifySameOrigin(request);
     await requireAdmin();
-    const body = (await request.json()) as CreateUserInput;
-    const user = await getDb().createUser(body);
+    const body = await parseJsonBody(request);
+    const input = validateCreateUserInput(body);
+    const user = await getDb().createUser(input);
     return NextResponse.json({ user }, { status: 201 });
   } catch (err) {
     return handleApiError(err);

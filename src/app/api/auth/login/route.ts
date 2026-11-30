@@ -3,19 +3,32 @@ import { setSessionCookie, verifyPassword } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { AppError } from "@/lib/errors";
 import { handleApiError } from "@/lib/api-helpers";
+import { enforceRateLimit, getClientIp, verifySameOrigin } from "@/lib/security";
+import { parseJsonBody, validateLoginInput } from "@/lib/validation";
+
+const WINDOW_15_MIN = 15 * 60 * 1000;
 
 export async function POST(request: Request) {
   try {
-    const body = (await request.json()) as {
-      username?: string;
-      password?: string;
-    };
-    const username = body.username?.trim() ?? "";
-    const password = body.password ?? "";
+    verifySameOrigin(request);
 
-    if (!username || !password) {
-      throw new AppError("Username dan password wajib diisi", 400);
-    }
+    const ip = getClientIp(request);
+    await enforceRateLimit({
+      key: `login:ip:${ip}`,
+      maxAttempts: 20,
+      windowMs: WINDOW_15_MIN,
+      message: "Terlalu banyak percobaan login dari perangkat ini. Coba lagi nanti.",
+    });
+
+    const body = await parseJsonBody(request);
+    const { username, password } = validateLoginInput(body);
+
+    await enforceRateLimit({
+      key: `login:ip_user:${ip}:${username.toLowerCase()}`,
+      maxAttempts: 5,
+      windowMs: WINDOW_15_MIN,
+      message: "Terlalu banyak percobaan login untuk akun ini. Coba lagi dalam 15 menit.",
+    });
 
     const db = getDb();
     const user = await db.findUserByUsername(username);

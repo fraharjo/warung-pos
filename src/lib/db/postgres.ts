@@ -26,7 +26,7 @@ import type {
   UserRecord,
   UserRole,
 } from "../types";
-import type { DatabaseAdapter } from "./interface";
+import type { DatabaseAdapter, RateLimitResult } from "./interface";
 import {
   DEFAULT_CATEGORIES,
   DEFAULT_MENUS,
@@ -62,7 +62,7 @@ function mapUserRow(row: Record<string, unknown>): User {
 }
 
 export class PostgresDatabase implements DatabaseAdapter {
-  readonly adapterVersion = 6;
+  readonly adapterVersion = 7;
   private pool: Pool;
   private initPromise: Promise<void> | null = null;
 
@@ -170,10 +170,18 @@ export class PostgresDatabase implements DatabaseAdapter {
         );
 
         ALTER TABLE store_settings ADD COLUMN IF NOT EXISTS store_logo TEXT NOT NULL DEFAULT '';
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS password_changed_at TIMESTAMPTZ;
+
+        CREATE TABLE IF NOT EXISTS rate_limits (
+          key TEXT PRIMARY KEY,
+          count INTEGER NOT NULL,
+          reset_at TIMESTAMPTZ NOT NULL
+        );
 
         CREATE INDEX IF NOT EXISTS idx_orders_created_at ON orders(created_at DESC);
         CREATE INDEX IF NOT EXISTS idx_order_items_order_id ON order_items(order_id);
         CREATE INDEX IF NOT EXISTS idx_stock_logs_created_at ON stock_logs(created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_rate_limits_reset_at ON rate_limits(reset_at);
       `);
 
       // Seed default categories if empty
@@ -270,6 +278,54 @@ export class PostgresDatabase implements DatabaseAdapter {
     return {
       ...mapUserRow(row),
       passwordHash: String(row.password_hash),
+      passwordChangedAt: row.password_changed_at
+        ? new Date(String(row.password_changed_at)).toISOString()
+        : null,
+    };
+  }
+
+  async findUserById(id: number): Promise<UserRecord | null> {
+    await this.ensureInitialized();
+    const res = await this.pool.query(
+      "SELECT * FROM users WHERE id = $1 LIMIT 1",
+      [id]
+    );
+    if (res.rows.length === 0) return null;
+    const row = res.rows[0];
+    return {
+      ...mapUserRow(row),
+      passwordHash: String(row.password_hash),
+      passwordChangedAt: row.password_changed_at
+        ? new Date(String(row.password_changed_at)).toISOString()
+        : null,
+    };
+  }
+
+  async checkRateLimit(
+    key: string,
+    maxAttempts: number,
+    windowMs: number
+  ): Promise<RateLimitResult> {
+    await this.ensureInitialized();
+    const res = await this.pool.query(
+      `INSERT INTO rate_limits (key, count, reset_at)
+       VALUES ($1, 1, NOW() + ($2::bigint * INTERVAL '1 millisecond'))
+       ON CONFLICT (key) DO UPDATE SET
+         count = CASE
+           WHEN rate_limits.reset_at <= NOW() THEN 1
+           ELSE rate_limits.count + 1
+         END,
+         reset_at = CASE
+           WHEN rate_limits.reset_at <= NOW() THEN NOW() + ($2::bigint * INTERVAL '1 millisecond')
+           ELSE rate_limits.reset_at
+         END
+       RETURNING count, GREATEST(1, CEIL(EXTRACT(EPOCH FROM (reset_at - NOW()))))::int AS retry_after`,
+      [key, windowMs]
+    );
+    const row = res.rows[0];
+    return {
+      allowed: Number(row.count) <= maxAttempts,
+      retryAfterSec: Number(row.retry_after),
     };
   }
 
@@ -334,15 +390,19 @@ export class PostgresDatabase implements DatabaseAdapter {
       const nextName = input.name?.trim() || String(user.name);
       const nextRole = input.role ?? String(user.role);
       let nextHash = String(user.password_hash);
+      let credentialsChanged = nextRole !== String(user.role);
       if (input.password && input.password.length > 0) {
         if (input.password.length < 4) {
           throw new AppError("Password minimal 4 karakter", 400);
         }
         nextHash = hashPassword(input.password);
+        credentialsChanged = true;
       }
 
       const updated = await client.query(
-        `UPDATE users SET name = $1, role = $2, password_hash = $3 WHERE id = $4 RETURNING *`,
+        credentialsChanged
+          ? `UPDATE users SET name = $1, role = $2, password_hash = $3, password_changed_at = NOW() WHERE id = $4 RETURNING *`
+          : `UPDATE users SET name = $1, role = $2, password_hash = $3 WHERE id = $4 RETURNING *`,
         [nextName, nextRole, nextHash, id]
       );
       return mapUserRow(updated.rows[0]);
