@@ -70,4 +70,7 @@ export interface DatabaseAdapter {
   getSalesReport(dateFrom: string, dateTo: string): Promise<SalesReport>;
   getSettings(): Promise<StoreSettings>;
   updateSettings(settings: Partial<StoreSettings>): Promise<StoreSettings>;
+
+  // Demo Maintenance
+  resetDemoData(): Promise<void>;
 }

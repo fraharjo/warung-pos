@@ -62,7 +62,7 @@ function mapUserRow(row: Record<string, unknown>): User {
 }
 
 export class PostgresDatabase implements DatabaseAdapter {
-  readonly adapterVersion = 7;
+  readonly adapterVersion = 8;
   private pool: Pool;
   private initPromise: Promise<void> | null = null;
 
@@ -1157,5 +1157,53 @@ export class PostgresDatabase implements DatabaseAdapter {
       ]
     );
     return next;
+  }
+
+  async resetDemoData(): Promise<void> {
+    await this.withTx(async (client) => {
+      await client.query("DELETE FROM order_items");
+      await client.query("DELETE FROM orders");
+      await client.query("DELETE FROM stock_logs");
+      await client.query("DELETE FROM rate_limits");
+      await client.query("DELETE FROM menus");
+      await client.query("DELETE FROM categories");
+
+      for (const c of DEFAULT_CATEGORIES) {
+        await client.query(
+          `INSERT INTO categories (slug, name, sort_order)
+           VALUES ($1, $2, $3)`,
+          [c.slug, c.name, c.sortOrder]
+        );
+      }
+
+      for (const m of DEFAULT_MENUS) {
+        await client.query(
+          `INSERT INTO menus (name, category, price, track_stock, stock, is_active, sort_order)
+           VALUES ($1, $2, $3, $4, $5, TRUE, $6)`,
+          [m.name, m.category, m.price, m.trackStock, m.stock, m.sortOrder]
+        );
+      }
+
+      await client.query(
+        "DELETE FROM users WHERE LOWER(username) NOT IN ('admin', 'kasir')"
+      );
+      await client.query(
+        `INSERT INTO users (username, name, role, password_hash)
+         VALUES ($1, $2, 'admin', $3), ($4, $5, 'kasir', $6)
+         ON CONFLICT (username) DO UPDATE SET
+           name = EXCLUDED.name,
+           role = EXCLUDED.role,
+           password_hash = EXCLUDED.password_hash,
+           password_changed_at = NULL`,
+        [
+          "admin",
+          "Admin Utama",
+          hashPassword("admin123"),
+          "kasir",
+          "Kasir 1",
+          hashPassword("kasir123"),
+        ]
+      );
+    });
   }
 }

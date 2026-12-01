@@ -39,6 +39,7 @@ import type {
 } from "@/lib/types";
 import { ReceiptModal } from "./ReceiptModal";
 import { BrandLogo } from "./BrandLogo";
+import { DemoBanner } from "./DemoBanner";
 
 interface PosClientProps {
   user: SessionUser;
@@ -620,6 +621,7 @@ export function PosClient({
       }`}
     >
       {/* Top Navbar */}
+      <DemoBanner />
       <header className="sticky top-0 z-30 shrink-0 bg-white border-b border-slate-200">
         <div className="max-w-[1600px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
           {/* Brand */}

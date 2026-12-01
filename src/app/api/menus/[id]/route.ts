@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { AppError } from "@/lib/errors";
 import { handleApiError, requireAdmin } from "@/lib/api-helpers";
+import { DEMO_LIMITS, isDemoMode } from "@/lib/demo";
 import { verifySameOrigin } from "@/lib/security";
 import { parseJsonBody, validateUpdateMenuInput } from "@/lib/validation";
 
@@ -38,7 +39,17 @@ export async function DELETE(
     if (!Number.isInteger(menuId) || menuId <= 0) {
       throw new AppError("ID menu tidak valid", 400);
     }
-    await getDb().deleteMenu(menuId);
+    const db = getDb();
+    if (isDemoMode()) {
+      const activeMenus = await db.listMenus(false);
+      if (activeMenus.length <= DEMO_LIMITS.minMenus) {
+        throw new AppError(
+          `Mode Demo: minimal harus tersisa ${DEMO_LIMITS.minMenus} menu aktif.`,
+          403
+        );
+      }
+    }
+    await db.deleteMenu(menuId);
     return NextResponse.json({ ok: true });
   } catch (err) {
     return handleApiError(err);

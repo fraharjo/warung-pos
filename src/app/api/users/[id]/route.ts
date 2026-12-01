@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { AppError } from "@/lib/errors";
 import { handleApiError, requireAdmin } from "@/lib/api-helpers";
+import { isDemoMode, isProtectedDemoUsername } from "@/lib/demo";
 import { verifySameOrigin } from "@/lib/security";
 import { parseJsonBody, validateUpdateUserInput } from "@/lib/validation";
 
@@ -17,9 +18,21 @@ export async function PATCH(
     if (!Number.isInteger(userId) || userId <= 0) {
       throw new AppError("ID pengguna tidak valid", 400);
     }
+
+    const db = getDb();
+    if (isDemoMode()) {
+      const target = await db.findUserById(userId);
+      if (target && isProtectedDemoUsername(target.username)) {
+        throw new AppError(
+          "Mode Demo: akun demo (admin/kasir) tidak dapat diubah agar tetap bisa dipakai pengunjung lain.",
+          403
+        );
+      }
+    }
+
     const body = await parseJsonBody(request);
     const input = validateUpdateUserInput(body);
-    const user = await getDb().updateUser(userId, input, admin.userId);
+    const user = await db.updateUser(userId, input, admin.userId);
     return NextResponse.json({ user });
   } catch (err) {
     return handleApiError(err);
@@ -38,7 +51,19 @@ export async function DELETE(
     if (!Number.isInteger(userId) || userId <= 0) {
       throw new AppError("ID pengguna tidak valid", 400);
     }
-    await getDb().deleteUser(userId, admin.userId);
+
+    const db = getDb();
+    if (isDemoMode()) {
+      const target = await db.findUserById(userId);
+      if (target && isProtectedDemoUsername(target.username)) {
+        throw new AppError(
+          "Mode Demo: akun demo (admin/kasir) tidak dapat dihapus.",
+          403
+        );
+      }
+    }
+
+    await db.deleteUser(userId, admin.userId);
     return NextResponse.json({ ok: true });
   } catch (err) {
     return handleApiError(err);

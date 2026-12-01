@@ -12,7 +12,10 @@ import {
 } from "lucide-react";
 import { BrandLogo } from "./BrandLogo";
 
+const IS_DEMO_MODE = process.env.NEXT_PUBLIC_DEMO_MODE === "true";
+
 const SHOW_DEMO_ACCOUNTS =
+  IS_DEMO_MODE ||
   process.env.NODE_ENV !== "production" ||
   process.env.NEXT_PUBLIC_SHOW_DEMO_ACCOUNTS === "true";
 
@@ -177,9 +180,16 @@ export function LoginForm({ storeName, storeLogo }: LoginFormProps) {
           </form>
 
           {SHOW_DEMO_ACCOUNTS && (
-            <details className="mt-6 pt-5 border-t border-slate-200 group">
+            <details
+              open={IS_DEMO_MODE}
+              className="mt-6 pt-5 border-t border-slate-200 group"
+            >
               <summary className="list-none flex items-center justify-between text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer select-none">
-                <span>Akses akun demo lokal</span>
+                <span>
+                  {IS_DEMO_MODE
+                    ? "Akun Demo (klik untuk isi otomatis)"
+                    : "Akses akun demo lokal"}
+                </span>
                 <ChevronDown className="w-4 h-4 text-slate-500 transition-transform group-open:rotate-180" />
               </summary>
               <div className="grid grid-cols-2 gap-2.5 mt-3">
@@ -204,6 +214,13 @@ export function LoginForm({ storeName, storeLogo }: LoginFormProps) {
                   </div>
                 </button>
               </div>
+              {IS_DEMO_MODE && (
+                <p className="mt-3 text-[11px] text-slate-500 leading-relaxed">
+                  Mode Demo Publik aktif — akun demo &amp; pengaturan toko
+                  dilindungi, dan data di-reset otomatis setiap hari pukul 03:00
+                  WIB.
+                </p>
+              )}
             </details>
           )}
         </div>

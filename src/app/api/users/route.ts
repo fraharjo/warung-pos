@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
+import { AppError } from "@/lib/errors";
 import { handleApiError, requireAdmin } from "@/lib/api-helpers";
+import { DEMO_LIMITS, isDemoMode } from "@/lib/demo";
 import { verifySameOrigin } from "@/lib/security";
 import { parseJsonBody, validateCreateUserInput } from "@/lib/validation";
 
@@ -18,9 +20,19 @@ export async function POST(request: Request) {
   try {
     verifySameOrigin(request);
     await requireAdmin();
+    const db = getDb();
+    if (isDemoMode()) {
+      const existing = await db.listUsers();
+      if (existing.length >= DEMO_LIMITS.maxUsers) {
+        throw new AppError(
+          `Mode Demo: maksimal ${DEMO_LIMITS.maxUsers} akun pengguna.`,
+          403
+        );
+      }
+    }
     const body = await parseJsonBody(request);
     const input = validateCreateUserInput(body);
-    const user = await getDb().createUser(input);
+    const user = await db.createUser(input);
     return NextResponse.json({ user }, { status: 201 });
   } catch (err) {
     return handleApiError(err);

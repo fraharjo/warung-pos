@@ -15,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { BrandLogo } from "../BrandLogo";
+import { DemoBanner } from "../DemoBanner";
 import type {
   CategoryItem,
   Menu,
@@ -108,6 +109,7 @@ export function AdminClient({
 
   return (
     <div className="min-h-screen w-full max-w-full overflow-x-clip flex flex-col bg-[#F8FAFC] text-slate-900">
+      <DemoBanner />
       {/* Top Navbar */}
       <header className="sticky top-0 z-30 w-full min-w-0 bg-white border-b border-slate-200">
         <div className="max-w-7xl w-full mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3 min-w-0">

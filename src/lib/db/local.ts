@@ -124,7 +124,7 @@ function buildInitialData(): LocalStoreData {
 }
 
 export class LocalJsonDatabase implements DatabaseAdapter {
-  readonly adapterVersion = 7;
+  readonly adapterVersion = 8;
   private writeQueue: Promise<unknown> = Promise.resolve();
   private rateLimits = new Map<string, { count: number; resetAt: number }>();
 
@@ -856,6 +856,52 @@ export class LocalJsonDatabase implements DatabaseAdapter {
             : data.settings.storeLogo ?? "",
       };
       return { ...data.settings };
+    });
+  }
+
+  async resetDemoData(): Promise<void> {
+    return this.withLock((data) => {
+      const now = new Date().toISOString();
+      data.orders = [];
+      data.stockLogs = [];
+      data.categories = DEFAULT_CATEGORIES.map((c) => ({ ...c }));
+      data.menus = DEFAULT_MENUS.map((m, idx) => ({
+        id: idx + 1,
+        name: m.name,
+        category: m.category,
+        price: m.price,
+        trackStock: m.trackStock,
+        stock: m.stock,
+        isActive: true,
+        sortOrder: m.sortOrder,
+        createdAt: now,
+      }));
+      data.users = [
+        {
+          id: 1,
+          username: "admin",
+          name: "Admin Utama",
+          role: "admin",
+          passwordHash: hashPassword("admin123"),
+          createdAt: now,
+        },
+        {
+          id: 2,
+          username: "kasir",
+          name: "Kasir 1",
+          role: "kasir",
+          passwordHash: hashPassword("kasir123"),
+          createdAt: now,
+        },
+      ];
+      data.counters = {
+        users: 2,
+        menus: DEFAULT_MENUS.length,
+        orders: 0,
+        orderItems: 0,
+        stockLogs: 0,
+      };
+      this.rateLimits.clear();
     });
   }
 }

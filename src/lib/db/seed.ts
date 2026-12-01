@@ -1,7 +1,7 @@
 import type { CategoryItem, MenuCategory, StoreSettings } from "../types";
 
 export const DEFAULT_CATEGORIES: CategoryItem[] = [
-  { slug: "makanan", name: "Makanan", sortOrder: 1 },
+  { slug: "ayam", name: "Ayam Bakar", sortOrder: 1 },
   { slug: "nasi", name: "Nasi", sortOrder: 2 },
   { slug: "minuman", name: "Minuman", sortOrder: 3 },
   { slug: "lainnya", name: "Lainnya", sortOrder: 4 },
@@ -24,16 +24,16 @@ export const DEFAULT_MENUS: Array<{
   sortOrder: number;
 }> = [
   {
-    name: "Nasi Goreng Spesial",
-    category: "makanan",
-    price: 18000,
+    name: "Ayam Bakar (Paha)",
+    category: "ayam",
+    price: 15000,
     trackStock: true,
     stock: 20,
     sortOrder: 1,
   },
   {
-    name: "Mie Goreng",
-    category: "makanan",
+    name: "Ayam Bakar (Dada)",
+    category: "ayam",
     price: 16000,
     trackStock: true,
     stock: 20,
@@ -48,12 +48,20 @@ export const DEFAULT_MENUS: Array<{
     sortOrder: 3,
   },
   {
+    name: "Nasi Uduk",
+    category: "nasi",
+    price: 7000,
+    trackStock: false,
+    stock: 0,
+    sortOrder: 4,
+  },
+  {
     name: "Es Teh Manis",
     category: "minuman",
     price: 5000,
     trackStock: false,
     stock: 0,
-    sortOrder: 4,
+    sortOrder: 5,
   },
   {
     name: "Teh Tawar",
@@ -61,14 +69,14 @@ export const DEFAULT_MENUS: Array<{
     price: 3000,
     trackStock: false,
     stock: 0,
-    sortOrder: 5,
+    sortOrder: 6,
   },
   {
-    name: "Es Jeruk",
-    category: "minuman",
-    price: 7000,
-    trackStock: false,
-    stock: 0,
-    sortOrder: 6,
+    name: "Kerupuk",
+    category: "lainnya",
+    price: 5000,
+    trackStock: true,
+    stock: 10,
+    sortOrder: 7,
   },
 ];

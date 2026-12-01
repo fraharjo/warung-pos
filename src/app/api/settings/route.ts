@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { getDb, getDbMode } from "@/lib/db";
+import { AppError } from "@/lib/errors";
 import { handleApiError, requireAdmin, requireAuth } from "@/lib/api-helpers";
+import { isDemoMode } from "@/lib/demo";
 import { verifySameOrigin } from "@/lib/security";
 import { parseJsonBody, validateUpdateSettingsInput } from "@/lib/validation";
 
@@ -18,6 +20,12 @@ export async function PATCH(request: Request) {
   try {
     verifySameOrigin(request);
     await requireAdmin();
+    if (isDemoMode()) {
+      throw new AppError(
+        "Mode Demo: pengaturan toko & logo dikunci agar tampilan demo tetap rapi.",
+        403
+      );
+    }
     const body = await parseJsonBody(request);
     const input = validateUpdateSettingsInput(body);
     const settings = await getDb().updateSettings(input);
