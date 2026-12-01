@@ -33,11 +33,13 @@ export default function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const isVercelProduction = process.env.VERCEL_ENV === "production";
+
   return (
     <html lang="id">
       <body className="min-h-screen bg-[#F8FAFC] text-slate-900 antialiased">
         {children}
-        <Analytics />
+        {isVercelProduction && <Analytics />}
       </body>
     </html>
   );
