@@ -274,6 +274,7 @@ export function OrdersSection({
             <input
               id="orders-search"
               type="text"
+              maxLength={100}
               value={search}
               onChange={(e) => {
                 setSearch(e.target.value);

@@ -1105,6 +1105,7 @@ export function PosClient({
                 <input
                   ref={searchInputRef}
                   type="text"
+                  maxLength={100}
                   aria-label="Cari menu"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
@@ -1394,7 +1395,7 @@ export function PosClient({
                         id="pos-external-ref"
                         type="text"
                         required
-                        maxLength={40}
+                        maxLength={30}
                         value={externalRef}
                         onChange={(e) => setExternalRef(e.target.value)}
                         placeholder="Misal GF-84721"
@@ -1411,7 +1412,7 @@ export function PosClient({
                       <input
                         id="pos-ojol-customer"
                         type="text"
-                        maxLength={80}
+                        maxLength={50}
                         value={customerName}
                         onChange={(e) => setCustomerName(e.target.value)}
                         placeholder="Opsional"
@@ -1467,11 +1468,18 @@ export function PosClient({
                         <input
                           id="pos-table-number"
                           type="text"
-                          maxLength={12}
+                          inputMode="numeric"
+                          maxLength={3}
                           value={tableNumber}
-                          onChange={(e) => setTableNumber(e.target.value)}
+                          onChange={(e) => {
+                            const digits = e.target.value
+                              .replace(/[^0-9]/g, "")
+                              .slice(0, 3);
+                            const normalized = digits.replace(/^0+/, "");
+                            setTableNumber(normalized);
+                          }}
                           placeholder="12"
-                          className="w-full min-h-[40px] rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-900 placeholder:text-slate-400 focus:border-blue-700"
+                          className="w-full min-h-[40px] rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-mono font-semibold text-slate-900 placeholder:font-sans placeholder:font-normal placeholder:text-slate-400 focus:border-blue-700"
                         />
                       </div>
                     )}
@@ -1485,7 +1493,7 @@ export function PosClient({
                       <input
                         id="pos-customer-name"
                         type="text"
-                        maxLength={80}
+                        maxLength={50}
                         value={customerName}
                         onChange={(e) => setCustomerName(e.target.value)}
                         placeholder="Opsional (misal Pak Budi)"
@@ -1505,7 +1513,7 @@ export function PosClient({
                   <input
                     id="pos-order-notes"
                     type="text"
-                    maxLength={200}
+                    maxLength={100}
                     value={notes}
                     onChange={(e) => setNotes(e.target.value)}
                     placeholder="Catatan untuk seluruh order..."

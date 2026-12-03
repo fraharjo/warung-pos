@@ -181,7 +181,10 @@ export function CashMovementModal({
                 required
                 value={amountInput}
                 onChange={(e) => {
-                  const digits = e.target.value.replace(/[^0-9]/g, "");
+                  const digits = e.target.value
+                    .replace(/[^0-9]/g, "")
+                    .replace(/^0+/, "")
+                    .slice(0, 10);
                   setAmountInput(
                     digits ? Number(digits).toLocaleString("id-ID") : ""
                   );
@@ -224,7 +227,7 @@ export function CashMovementModal({
             <input
               id="cash-movement-note"
               type="text"
-              maxLength={200}
+              maxLength={100}
               value={note}
               onChange={(e) => setNote(e.target.value)}
               placeholder={

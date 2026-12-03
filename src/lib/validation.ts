@@ -146,7 +146,7 @@ export function validateCreateOrderInput(
   }
   const externalRef =
     typeof body.externalRef === "string"
-      ? body.externalRef.trim().slice(0, 40)
+      ? body.externalRef.trim().slice(0, 30)
       : undefined;
 
   const amountPaid =
@@ -184,10 +184,10 @@ export function validateCreateOrderInput(
 
   const customerName =
     typeof body.customerName === "string"
-      ? body.customerName.trim().slice(0, 80)
+      ? body.customerName.trim().slice(0, 70)
       : undefined;
   const notes =
-    typeof body.notes === "string" ? body.notes.trim().slice(0, 300) : undefined;
+    typeof body.notes === "string" ? body.notes.trim().slice(0, 120) : undefined;
 
   return {
     customerName,
@@ -486,15 +486,15 @@ export function validateCashMovementInput(
 ): CreateCashMovementInput {
   const type = body.type === "in" ? "in" : "out";
   const amount = Number(body.amount);
-  if (!Number.isFinite(amount) || amount <= 0 || amount > 100_000_000) {
-    throw new AppError("Nominal kas harus lebih dari Rp 0", 400);
+  if (!Number.isFinite(amount) || amount <= 0 || amount > 9_999_999_999) {
+    throw new AppError("Nominal kas harus antara Rp 1 sampai Rp 9.999.999.999", 400);
   }
   const reason = typeof body.reason === "string" ? body.reason.trim() : "";
   if (!reason || reason.length > 50) {
     throw new AppError("Alasan wajib diisi (maksimal 50 karakter)", 400);
   }
   const note =
-    typeof body.note === "string" ? body.note.trim().slice(0, 200) : "";
+    typeof body.note === "string" ? body.note.trim().slice(0, 100) : "";
   return {
     type: type as CashMovementType,
     amount: Math.round(amount),

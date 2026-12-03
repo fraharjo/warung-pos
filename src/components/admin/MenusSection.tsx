@@ -1002,6 +1002,7 @@ export function MenusSection({
           <input
             id="menus-search"
             type="text"
+            maxLength={100}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Cari nama menu..."

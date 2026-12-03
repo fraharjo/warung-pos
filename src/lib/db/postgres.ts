@@ -124,7 +124,7 @@ function mapUserRow(row: Record<string, unknown>): User {
 }
 
 export class PostgresDatabase implements DatabaseAdapter {
-  readonly adapterVersion = 12;
+  readonly adapterVersion = 13;
   private pool: Pool;
   private initPromise: Promise<void> | null = null;
 
@@ -289,6 +289,15 @@ export class PostgresDatabase implements DatabaseAdapter {
 
         CREATE INDEX IF NOT EXISTS idx_shifts_status ON shifts(status);
         CREATE INDEX IF NOT EXISTS idx_orders_shift_id ON orders(shift_id);
+
+        ALTER TABLE shifts ALTER COLUMN opening_cash TYPE BIGINT;
+        ALTER TABLE shifts ALTER COLUMN expected_cash TYPE BIGINT;
+        ALTER TABLE shifts ALTER COLUMN actual_cash TYPE BIGINT;
+        ALTER TABLE shifts ALTER COLUMN discrepancy TYPE BIGINT;
+        ALTER TABLE shifts ALTER COLUMN retained_cash TYPE BIGINT;
+        ALTER TABLE shifts ALTER COLUMN deposit_cash TYPE BIGINT;
+        ALTER TABLE shift_cash_movements ALTER COLUMN amount TYPE BIGINT;
+        ALTER TABLE shift_adjustments ALTER COLUMN amount_delta TYPE BIGINT;
 
         CREATE TABLE IF NOT EXISTS rate_limits (
           key TEXT PRIMARY KEY,
