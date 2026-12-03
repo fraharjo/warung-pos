@@ -654,6 +654,9 @@ export class LocalJsonDatabase implements DatabaseAdapter {
         commissionPct = platform.commissionPct;
         markupPct = platform.markupPct ?? 0;
         paymentMethod = "platform";
+        if (!(input.externalRef ?? "").trim()) {
+          throw new AppError("Kode order ojol wajib diisi", 400);
+        }
       } else if (paymentMethod === "platform") {
         throw new AppError("Pilih platform untuk order ojol", 400);
       }

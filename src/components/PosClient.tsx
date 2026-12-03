@@ -622,6 +622,10 @@ export function PosClient({
       showToast("error", "Pilih minimal 1 menu terlebih dahulu");
       return;
     }
+    if (isPlatformOrder && !externalRef.trim()) {
+      showToast("error", "Kode order ojol wajib diisi terlebih dahulu");
+      return;
+    }
     if (!isPlatformOrder && paymentMethod === "cash" && parsedCash < totalAmount) {
       showToast("error", "Nominal uang tunai kurang dari total pesanan");
       return;
@@ -1120,6 +1124,27 @@ export function PosClient({
               </div>
             </div>
 
+            {/* Ojol Markup Banner above Menu Grid */}
+            {isPlatformOrder && activePlatform && activeMarkupPct > 0 && (
+              <div className="rounded-xl bg-orange-50 border border-orange-200 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-orange-950">
+                <div className="flex items-center gap-2">
+                  <Bike
+                    className="w-4 h-4 text-orange-600 shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span>
+                    <strong>Harga Mode {activePlatform.name}:</strong> otomatis
+                    memakai markup{" "}
+                    <strong className="font-mono">+{activeMarkupPct}%</strong>{" "}
+                    (dibulatkan ke Rp 500).
+                  </span>
+                </div>
+                <span className="font-mono text-[11px] font-semibold text-orange-800">
+                  Komisi {activePlatform.commissionPct}%
+                </span>
+              </div>
+            )}
+
             {/* Menu Pad Grid */}
             {filteredMenus.length === 0 ? (
               <div className="bg-white rounded-xl border border-slate-200 py-14 px-4 text-center">
@@ -1155,6 +1180,10 @@ export function PosClient({
                   const atMaxStock = menu.trackStock && qtyInCart >= menu.stock;
                   const tag = getMenuTag(menu, categoryMap);
                   const hasPhoto = Boolean(menu.imageUrl);
+                  const displayPrice = computeChannelPrice(
+                    menu.price,
+                    activeMarkupPct
+                  );
 
                   return (
                     <button
@@ -1270,7 +1299,7 @@ export function PosClient({
                               : "text-slate-900"
                           }`}
                         >
-                          {formatRupiah(menu.price)}
+                          {formatRupiah(displayPrice)}
                         </span>
                         {!outOfStock && (
                           <span
@@ -1352,23 +1381,24 @@ export function PosClient({
                     ))}
                   </div>
 
-                  {/* Kode Order Ojol + Optional Customer/Driver */}
+                  {/* Kode Order Ojol (Wajib, Coral Border) + Optional Customer/Driver */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <div>
                       <label
                         htmlFor="pos-external-ref"
-                        className="block text-[11px] font-semibold text-slate-600 mb-1"
+                        className="block text-[11px] font-bold text-[#D85A30] mb-1"
                       >
-                        Kode order
+                        Kode order ojol (wajib)
                       </label>
                       <input
                         id="pos-external-ref"
                         type="text"
+                        required
                         maxLength={40}
                         value={externalRef}
                         onChange={(e) => setExternalRef(e.target.value)}
                         placeholder="Misal GF-84721"
-                        className="w-full min-h-[40px] rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-mono font-semibold text-slate-900 placeholder:font-sans placeholder:font-normal placeholder:text-slate-400 focus:border-amber-600"
+                        className="w-full min-h-[40px] rounded-xl border-2 border-[#E86F51] bg-white px-3 py-2 text-sm font-mono font-semibold text-slate-900 placeholder:font-sans placeholder:font-normal placeholder:text-slate-400 focus:border-[#D85A30] focus:outline-none"
                       />
                     </div>
                     <div>
@@ -1385,7 +1415,7 @@ export function PosClient({
                         value={customerName}
                         onChange={(e) => setCustomerName(e.target.value)}
                         placeholder="Opsional"
-                        className="w-full min-h-[40px] rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-amber-600"
+                        className="w-full min-h-[40px] rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#D85A30]"
                       />
                     </div>
                   </div>
@@ -1666,71 +1696,79 @@ export function PosClient({
             {/* Clean Pinned Footer — Page 2 (Ojol) & Page 3 (Walk-in) */}
             <div className="px-5 py-4 border-t border-slate-200 bg-white space-y-3 shrink-0">
               {isPlatformOrder && activePlatform ? (
-                <>
-                  <div className="space-y-1 text-xs">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-slate-600 font-medium">
-                        Pembayaran
-                      </span>
-                      <span className="font-bold text-emerald-700">
-                        Lunas via {activePlatform.name}
-                      </span>
-                    </div>
-                    {activePlatform.markupPct > 0 && (
-                      <div className="flex items-center justify-between gap-2 text-slate-500">
-                        <span>
-                          Harga ojol (+{activePlatform.markupPct}%, bulatkan Rp
-                          500)
-                        </span>
-                        <span className="font-mono font-semibold">Aktif</span>
+                (() => {
+                  const commissionAmount = computeCommission(
+                    totalAmount,
+                    activePlatform.commissionPct
+                  );
+                  const netAmount = totalAmount - commissionAmount;
+                  const canSubmitOjol =
+                    !submitting &&
+                    cartEntries.length > 0 &&
+                    externalRef.trim().length > 0;
+
+                  return (
+                    <>
+                      <div className="space-y-1.5 text-xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-slate-600 font-medium">
+                            Pembayaran
+                          </span>
+                          <span className="font-bold text-emerald-700">
+                            Dibayar via {activePlatform.name}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-slate-600 font-medium">
+                            Total ({totalItems} item)
+                          </span>
+                          <span className="font-mono font-bold text-slate-900 tabular-nums">
+                            {formatRupiah(totalAmount)}
+                          </span>
+                        </div>
+                        {activePlatform.commissionPct > 0 && (
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-slate-600">
+                              Komisi ({activePlatform.commissionPct}%)
+                            </span>
+                            <span className="font-mono font-semibold text-red-700 tabular-nums">
+                              −{formatRupiah(commissionAmount)}
+                            </span>
+                          </div>
+                        )}
                       </div>
-                    )}
-                    {activePlatform.commissionPct > 0 && totalAmount > 0 && (
-                      <div className="flex items-center justify-between gap-2 text-slate-500">
-                        <span>
-                          Estimasi bersih (komisi {activePlatform.commissionPct}
-                          %)
+                      <div className="flex items-baseline justify-between gap-2 pt-2 border-t border-slate-200">
+                        <span className="text-sm font-bold text-slate-900">
+                          Pendapatan bersih
                         </span>
-                        <span className="font-mono font-semibold tabular-nums text-slate-700">
-                          {formatRupiah(
-                            totalAmount -
-                              computeCommission(
-                                totalAmount,
-                                activePlatform.commissionPct
-                              )
-                          )}
+                        <span className="text-2xl font-extrabold font-mono tracking-tight tabular-nums text-emerald-800">
+                          {formatRupiah(netAmount)}
                         </span>
                       </div>
-                    )}
-                  </div>
-                  <div className="flex items-baseline justify-between gap-2 pt-1">
-                    <span className="text-sm font-bold text-slate-900">
-                      Total ({totalItems} item)
-                    </span>
-                    <span className="text-2xl font-extrabold font-mono tracking-tight tabular-nums text-slate-900">
-                      {formatRupiah(totalAmount)}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={submitting || cartEntries.length === 0}
-                    onClick={() => handleCheckout()}
-                    className={`w-full min-h-[48px] py-3 px-4 rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition ${
-                      !submitting && cartEntries.length > 0
-                        ? "bg-amber-600 hover:bg-amber-700 active:bg-amber-800 text-white cursor-pointer"
-                        : "bg-slate-200 text-slate-500 cursor-not-allowed"
-                    }`}
-                  >
-                    <Printer className="w-4 h-4" aria-hidden="true" />
-                    <span>
-                      {submitting
-                        ? "Menyimpan..."
-                        : cartEntries.length === 0
-                        ? "Pilih Menu Dulu"
-                        : "Simpan & cetak struk"}
-                    </span>
-                  </button>
-                </>
+                      <button
+                        type="button"
+                        disabled={!canSubmitOjol}
+                        onClick={() => handleCheckout()}
+                        className={`w-full min-h-[48px] py-3 px-4 rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition ${
+                          canSubmitOjol
+                            ? "bg-[#D85A30] hover:bg-[#C04C25] active:bg-[#A6401E] text-white cursor-pointer"
+                            : "bg-slate-200 text-slate-500 cursor-not-allowed"
+                        }`}
+                      >
+                        <Printer className="w-4 h-4" aria-hidden="true" />
+                        <span>
+                          {submitting
+                            ? "Menyimpan..."
+                            : cartEntries.length === 0
+                            ? "Pilih Menu Dulu"
+                            : !externalRef.trim()
+                            ? "Isi Kode Order Ojol"
+                            : "Simpan & cetak tiket"}
+                        </span>
+                      </button>
+                    </>
+                  );
+                })()
               ) : (
                 <>
                   <div className="flex items-baseline justify-between gap-2">

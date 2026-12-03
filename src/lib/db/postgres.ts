@@ -879,6 +879,9 @@ export class PostgresDatabase implements DatabaseAdapter {
     }
     const externalRef =
       channel === DIRECT_CHANNEL ? "" : (input.externalRef ?? "").trim();
+    if (channel !== DIRECT_CHANNEL && !externalRef) {
+      throw new AppError("Kode order ojol wajib diisi", 400);
+    }
 
     return this.withTx(async (client) => {
       const shiftRes = await client.query(
