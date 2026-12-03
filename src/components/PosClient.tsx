@@ -678,14 +678,6 @@ export function PosClient({
     orders.length
   );
 
-  const todayOjolCount = useMemo(
-    () =>
-      orders.filter(
-        (o) => o.status === "completed" && o.paymentMethod === "platform"
-      ).length,
-    [orders]
-  );
-
   return (
     <div
       className={`w-full max-w-full overflow-x-clip flex flex-col bg-[#F8FAFC] text-slate-900 ${
@@ -759,17 +751,6 @@ export function PosClient({
               >
                 <Bike className="w-4 h-4" aria-hidden="true" />
                 <span>Ojol</span>
-                {todayOjolCount > 0 && (
-                  <span
-                    className={`text-xs font-mono px-1.5 py-0.5 rounded tabular-nums ${
-                      activeTab === "order" && isPlatformOrder
-                        ? "bg-amber-700/80 text-white"
-                        : "bg-slate-200 text-slate-800"
-                    }`}
-                  >
-                    {todayOjolCount}
-                  </span>
-                )}
               </button>
             )}
             <button
@@ -787,9 +768,6 @@ export function PosClient({
             >
               <History className="w-4 h-4" aria-hidden="true" />
               <span>Riwayat</span>
-              <span className="ml-0.5 text-xs font-mono bg-slate-200 text-slate-800 px-1.5 py-0.5 rounded tabular-nums">
-                {orders.length}
-              </span>
             </button>
           </nav>
 
@@ -865,9 +843,7 @@ export function PosClient({
               }`}
             >
               <Bike className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>
-                Ojol{todayOjolCount > 0 ? ` (${todayOjolCount})` : ""}
-              </span>
+              <span>Ojol</span>
             </button>
           )}
           <button
@@ -883,7 +859,7 @@ export function PosClient({
             }`}
           >
             <History className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Riwayat ({orders.length})</span>
+            <span>Riwayat</span>
           </button>
         </div>
       </header>
