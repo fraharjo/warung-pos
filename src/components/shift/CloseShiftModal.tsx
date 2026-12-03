@@ -307,9 +307,10 @@ export function CloseShiftModal({
                 inputMode="numeric"
                 value={actualInput}
                 onChange={(e) => {
-                  const digits = e.target.value.replace(/[^0-9]/g, "");
+                  const digits = e.target.value.replace(/[^0-9]/g, "").slice(0, 10);
+                  const cleaned = digits.replace(/^0+(?=\d)/, "");
                   setActualInput(
-                    digits ? Number(digits).toLocaleString("id-ID") : ""
+                    cleaned ? Number(cleaned).toLocaleString("id-ID") : ""
                   );
                 }}
                 placeholder="0"
@@ -389,18 +390,23 @@ export function CloseShiftModal({
           {/* Discrepancy / Force Close Note */}
           {(needsNote || notes) && (
             <div>
-              <label
-                htmlFor="close-shift-note"
-                className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1.5"
-              >
-                {forceClose
-                  ? "Catatan Tutup Paksa (Wajib)"
-                  : "Catatan Selisih (Wajib)"}
-              </label>
+              <div className="flex items-center justify-between mb-1.5">
+                <label
+                  htmlFor="close-shift-note"
+                  className="block text-[11px] font-bold uppercase tracking-wider text-slate-500"
+                >
+                  {forceClose
+                    ? "Catatan Tutup Paksa (Wajib)"
+                    : "Catatan Selisih (Wajib)"}
+                </label>
+                <span className="text-[11px] font-mono tabular-nums text-slate-400">
+                  {notes.length}/100
+                </span>
+              </div>
               <input
                 id="close-shift-note"
                 type="text"
-                maxLength={300}
+                maxLength={100}
                 required={needsNote}
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
@@ -431,9 +437,10 @@ export function CloseShiftModal({
                 inputMode="numeric"
                 value={retainedInput}
                 onChange={(e) => {
-                  const digits = e.target.value.replace(/[^0-9]/g, "");
+                  const digits = e.target.value.replace(/[^0-9]/g, "").slice(0, 10);
+                  const cleaned = digits.replace(/^0+(?=\d)/, "");
                   setRetainedInput(
-                    digits ? Number(digits).toLocaleString("id-ID") : ""
+                    cleaned ? Number(cleaned).toLocaleString("id-ID") : ""
                   );
                 }}
                 placeholder="200.000"

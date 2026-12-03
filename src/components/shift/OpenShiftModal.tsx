@@ -125,9 +125,10 @@ export function OpenShiftModal({
                   autoFocus
                   value={cashInput}
                   onChange={(e) => {
-                    const digits = e.target.value.replace(/[^0-9]/g, "");
+                    const digits = e.target.value.replace(/[^0-9]/g, "").slice(0, 10);
+                    const cleaned = digits.replace(/^0+(?=\d)/, "");
                     setCashInput(
-                      digits ? Number(digits).toLocaleString("id-ID") : ""
+                      cleaned ? Number(cleaned).toLocaleString("id-ID") : ""
                     );
                   }}
                   placeholder="0"

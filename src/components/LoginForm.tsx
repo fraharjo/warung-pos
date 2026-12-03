@@ -34,12 +34,33 @@ export function LoginForm({ storeName, storeLogo }: LoginFormProps) {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError("");
+    const trimmedUser = username.trim();
+    if (!trimmedUser) {
+      setError("Username wajib diisi");
+      return;
+    }
+    if (trimmedUser.length < 3 || trimmedUser.length > 40) {
+      setError("Username harus 3–40 karakter");
+      return;
+    }
+    if (!/^[a-zA-Z0-9._-]+$/.test(trimmedUser)) {
+      setError("Username hanya boleh huruf, angka, titik, garis bawah, atau strip");
+      return;
+    }
+    if (!password) {
+      setError("Password wajib diisi");
+      return;
+    }
+    if (password.length < 4 || password.length > 128) {
+      setError("Password harus 4–128 karakter");
+      return;
+    }
     setLoading(true);
     try {
       const res = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username, password }),
+        body: JSON.stringify({ username: trimmedUser, password }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -114,8 +135,12 @@ export function LoginForm({ storeName, storeLogo }: LoginFormProps) {
                   type="text"
                   autoComplete="username"
                   required
+                  minLength={3}
+                  maxLength={40}
                   value={username}
-                  onChange={(e) => setUsername(e.target.value)}
+                  onChange={(e) =>
+                    setUsername(e.target.value.replace(/[^a-zA-Z0-9._-]/g, ""))
+                  }
                   placeholder="Masukkan username"
                   className="w-full rounded-lg border border-slate-300 bg-white pl-10 pr-4 py-3 text-sm text-slate-900 placeholder:text-slate-500 transition"
                 />
@@ -139,6 +164,8 @@ export function LoginForm({ storeName, storeLogo }: LoginFormProps) {
                   type={showPassword ? "text" : "password"}
                   autoComplete="current-password"
                   required
+                  minLength={4}
+                  maxLength={128}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Masukkan password"

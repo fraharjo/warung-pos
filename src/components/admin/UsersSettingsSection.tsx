@@ -1299,9 +1299,12 @@ export function UsersSettingsSection({
                   id="add-user-username"
                   type="text"
                   required
+                  minLength={3}
                   maxLength={40}
                   value={username}
-                  onChange={(e) => setUsername(e.target.value)}
+                  onChange={(e) =>
+                    setUsername(e.target.value.replace(/[^a-zA-Z0-9._-]/g, ""))
+                  }
                   placeholder="kasir2"
                   className="w-full min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-500 focus:border-blue-700"
                 />
@@ -1319,6 +1322,7 @@ export function UsersSettingsSection({
                   type="password"
                   required
                   minLength={4}
+                  maxLength={128}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Minimal 4 karakter"
@@ -1461,6 +1465,8 @@ export function UsersSettingsSection({
                       <input
                         id={`reset-pw-${u.id}`}
                         type="password"
+                        minLength={4}
+                        maxLength={128}
                         value={newPassword}
                         onChange={(e) => setNewPassword(e.target.value)}
                         placeholder="Password baru (min. 4 karakter)"

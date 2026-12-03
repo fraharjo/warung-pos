@@ -121,8 +121,8 @@ export function validateLoginInput(body: Record<string, unknown>): {
   if (!username || !password) {
     throw new AppError("Username dan password wajib diisi", 400);
   }
-  if (username.length > 64 || password.length > 128) {
-    throw new AppError("Username atau password terlalu panjang", 400);
+  if (username.length > 40 || password.length > 128) {
+    throw new AppError("Username maksimal 40 karakter dan password maksimal 128 karakter", 400);
   }
   return { username, password };
 }
@@ -582,8 +582,8 @@ export function validateOpenShiftInput(
   body: Record<string, unknown>
 ): OpenShiftInput {
   const openingCash = Number(body.openingCash);
-  if (!Number.isFinite(openingCash) || openingCash < 0 || openingCash > 100_000_000) {
-    throw new AppError("Modal awal tidak valid", 400);
+  if (!Number.isFinite(openingCash) || openingCash < 0 || openingCash > 9_999_999_999) {
+    throw new AppError("Modal awal harus antara Rp 0 sampai Rp 9.999.999.999", 400);
   }
   return { openingCash: Math.round(openingCash) };
 }
@@ -614,16 +614,16 @@ export function validateCloseShiftInput(
   body: Record<string, unknown>
 ): CloseShiftInput {
   const actualCash = Number(body.actualCash);
-  if (!Number.isFinite(actualCash) || actualCash < 0 || actualCash > 500_000_000) {
-    throw new AppError("Nominal uang fisik di laci tidak valid", 400);
+  if (!Number.isFinite(actualCash) || actualCash < 0 || actualCash > 9_999_999_999) {
+    throw new AppError("Nominal uang fisik di laci harus antara Rp 0 sampai Rp 9.999.999.999", 400);
   }
   const retainedCash =
     body.retainedCash === undefined ? 0 : Number(body.retainedCash);
-  if (!Number.isFinite(retainedCash) || retainedCash < 0 || retainedCash > 500_000_000) {
-    throw new AppError("Nominal modal besok tidak valid", 400);
+  if (!Number.isFinite(retainedCash) || retainedCash < 0 || retainedCash > 9_999_999_999) {
+    throw new AppError("Nominal modal besok harus antara Rp 0 sampai Rp 9.999.999.999", 400);
   }
   const notes =
-    typeof body.notes === "string" ? body.notes.trim().slice(0, 300) : "";
+    typeof body.notes === "string" ? body.notes.trim().slice(0, 100) : "";
   const forceClose = Boolean(body.forceClose);
   return {
     actualCash: Math.round(actualCash),
