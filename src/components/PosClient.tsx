@@ -30,6 +30,7 @@ import {
   formatRupiah,
   formatTimeWIB,
 } from "@/lib/format";
+import { computeCommission, paymentLabel } from "@/lib/channels";
 import type {
   CategoryItem,
   Menu,
@@ -168,6 +169,9 @@ export function PosClient({
   const [notes, setNotes] = useState("");
   const [showExtraFields, setShowExtraFields] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("cash");
+  const platforms = settings.platforms ?? [];
+  const [channel, setChannel] = useState<string>("direct");
+  const [externalRef, setExternalRef] = useState("");
   const [cashInput, setCashInput] = useState("");
   const [hydratedDraft, setHydratedDraft] = useState(false);
 
@@ -422,7 +426,13 @@ export function PosClient({
   );
 
   const parsedCash = Number(cashInput.replace(/[^0-9]/g, "")) || 0;
-  const effectivePaid = paymentMethod === "qris" ? totalAmount : parsedCash;
+  const activePlatform =
+    channel !== "direct"
+      ? platforms.find((p) => p.slug === channel) ?? null
+      : null;
+  const isPlatformOrder = activePlatform !== null;
+  const effectivePaid =
+    isPlatformOrder || paymentMethod === "qris" ? totalAmount : parsedCash;
   const changeAmount = effectivePaid - totalAmount;
   const quickCashOptions = useMemo(
     () => getQuickCashOptions(totalAmount),
@@ -523,6 +533,8 @@ export function PosClient({
     setNotes("");
     setShowExtraFields(false);
     setCashInput("");
+    setChannel("direct");
+    setExternalRef("");
   }
 
   function handleClearCartWithUndo() {
@@ -572,7 +584,7 @@ export function PosClient({
       showToast("error", "Pilih minimal 1 menu terlebih dahulu");
       return;
     }
-    if (paymentMethod === "cash" && parsedCash < totalAmount) {
+    if (!isPlatformOrder && paymentMethod === "cash" && parsedCash < totalAmount) {
       showToast("error", "Nominal uang tunai kurang dari total pesanan");
       return;
     }
@@ -584,9 +596,11 @@ export function PosClient({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           customerName: customerName.trim(),
-          paymentMethod,
+          paymentMethod: isPlatformOrder ? "platform" : paymentMethod,
           amountPaid: effectivePaid,
           notes: composeOrderNotes(),
+          channel: isPlatformOrder ? channel : "direct",
+          externalRef: isPlatformOrder ? externalRef.trim() : "",
           items: cartEntries.map((entry) => ({
             menuId: entry.menu.id,
             quantity: entry.quantity,
@@ -650,12 +664,14 @@ export function PosClient({
   const canCheckout =
     !submitting &&
     cartEntries.length > 0 &&
-    (paymentMethod === "qris" || parsedCash >= totalAmount);
+    (isPlatformOrder || paymentMethod === "qris" || parsedCash >= totalAmount);
 
   const checkoutButtonLabel = submitting
     ? "Menyimpan Pesanan..."
     : cartEntries.length === 0
     ? "Pilih Menu Dulu"
+    : isPlatformOrder
+    ? `Simpan Order ${activePlatform?.name ?? "Ojol"}`
     : paymentMethod === "cash" && parsedCash === 0
     ? "Masukkan Uang Tunai"
     : paymentMethod === "cash" && parsedCash < totalAmount
@@ -1392,6 +1408,91 @@ export function PosClient({
               </div>
 
               {/* Payment Method Toggle */}
+              {platforms.length > 0 && (
+                <div role="group" aria-label="Sumber order" className="space-y-1.5">
+                  <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                    Sumber Order
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      aria-pressed={!isPlatformOrder}
+                      onClick={() => {
+                        setChannel("direct");
+                        setExternalRef("");
+                      }}
+                      className={`min-h-[36px] px-3 py-1.5 rounded-lg border text-xs font-semibold transition cursor-pointer ${
+                        !isPlatformOrder
+                          ? "bg-blue-50 border-blue-700 text-blue-800"
+                          : "bg-white border-slate-300 text-slate-700 hover:bg-slate-50"
+                      }`}
+                    >
+                      Langsung
+                    </button>
+                    {platforms.map((p) => (
+                      <button
+                        key={p.slug}
+                        type="button"
+                        aria-pressed={channel === p.slug}
+                        onClick={() => setChannel(p.slug)}
+                        className={`min-h-[36px] px-3 py-1.5 rounded-lg border text-xs font-semibold transition cursor-pointer ${
+                          channel === p.slug
+                            ? "bg-amber-50 border-amber-600 text-amber-900"
+                            : "bg-white border-slate-300 text-slate-700 hover:bg-slate-50"
+                        }`}
+                      >
+                        {p.name}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {isPlatformOrder && activePlatform ? (
+                <div className="space-y-2">
+                  <div>
+                    <label htmlFor="pos-external-ref" className="sr-only">
+                      Nomor order {activePlatform.name}
+                    </label>
+                    <input
+                      id="pos-external-ref"
+                      type="text"
+                      maxLength={40}
+                      value={externalRef}
+                      onChange={(e) => setExternalRef(e.target.value)}
+                      placeholder={`No. order ${activePlatform.name} (opsional)`}
+                      className="w-full min-h-[42px] rounded-lg border border-slate-300 px-3.5 py-2 text-sm font-mono text-slate-900 placeholder:font-sans placeholder:text-slate-500 focus:border-blue-700"
+                    />
+                  </div>
+                  <div className="rounded-lg bg-amber-50 border border-amber-200 px-3.5 py-2.5 text-xs text-amber-950 space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold">
+                        Dibayar oleh {activePlatform.name}
+                      </span>
+                      <span className="font-mono font-bold tabular-nums">
+                        {formatRupiah(totalAmount)}
+                      </span>
+                    </div>
+                    {activePlatform.commissionPct > 0 && (
+                      <div className="flex items-center justify-between text-amber-900/80">
+                        <span>
+                          Estimasi bersih (komisi {activePlatform.commissionPct}%)
+                        </span>
+                        <span className="font-mono font-semibold tabular-nums">
+                          {formatRupiah(
+                            totalAmount -
+                              computeCommission(
+                                totalAmount,
+                                activePlatform.commissionPct
+                              )
+                          )}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ) : (
+              <>
               <div
                 className="grid grid-cols-2 gap-2"
                 role="group"
@@ -1521,6 +1622,8 @@ export function PosClient({
                     {formatRupiah(totalAmount)}
                   </span>
                 </div>
+              )}
+              </>
               )}
 
               {/* Primary Checkout CTA — High Contrast Cobalt, Clear Disabled State */}
@@ -1663,8 +1766,14 @@ export function PosClient({
                             ? "Selesai"
                             : "Dibatalkan"}
                         </span>
-                        <span className="text-xs font-semibold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 whitespace-nowrap">
-                          {order.paymentMethod === "cash" ? "Tunai" : "QRIS"}
+                        <span
+                          className={`text-xs font-semibold px-2 py-0.5 rounded-md whitespace-nowrap ${
+                            order.paymentMethod === "platform"
+                              ? "bg-amber-100 text-amber-900"
+                              : "bg-slate-100 text-slate-700"
+                          }`}
+                        >
+                          {paymentLabel(order)}
                         </span>
                       </div>
 

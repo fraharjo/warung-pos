@@ -1,7 +1,14 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Banknote, QrCode, Calendar, RefreshCw, AlertCircle } from "lucide-react";
+import {
+  Banknote,
+  Bike,
+  QrCode,
+  Calendar,
+  RefreshCw,
+  AlertCircle,
+} from "lucide-react";
 import {
   CATEGORY_LABELS,
   formatDateShortID,
@@ -230,6 +237,16 @@ export function ReportsSection({
             {formatRupiah(report.totalRevenue)}
           </div>
           <div className="text-xs text-slate-600 mt-1.5">{periodLabel}</div>
+          {report.totalCommission > 0 && (
+            <div className="mt-2 pt-2 border-t border-slate-100 flex items-center justify-between gap-2 text-xs">
+              <span className="font-semibold text-slate-600">
+                Bersih (setelah komisi)
+              </span>
+              <span className="font-mono font-bold text-emerald-800 tabular-nums">
+                {formatRupiah(report.netRevenue)}
+              </span>
+            </div>
+          )}
         </div>
 
         <div className="bg-white rounded-xl border border-slate-200 p-5">
@@ -273,6 +290,17 @@ export function ReportsSection({
                 {formatRupiah(report.qrisRevenue)}
               </span>
             </div>
+            {report.platformOrders > 0 && (
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-slate-700 text-xs font-semibold">
+                  <Bike className="w-3.5 h-3.5 text-amber-700" aria-hidden="true" />
+                  Ojol ({report.platformOrders})
+                </span>
+                <span className="font-mono font-bold text-slate-900 tabular-nums">
+                  {formatRupiah(report.platformRevenue)}
+                </span>
+              </div>
+            )}
           </div>
         </div>
 
@@ -311,6 +339,74 @@ export function ReportsSection({
           </div>
         </div>
       </div>
+
+      {/* Channel Breakdown — shown only when platform (ojol) orders exist */}
+      {report.channelBreakdown.some((c) => c.channel !== "direct") && (
+        <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-200">
+            <h2 className="font-bold text-slate-900 text-base">
+              Penjualan per Sumber Order
+            </h2>
+            <p className="text-xs text-slate-600 mt-0.5">
+              Omzet kotor, komisi platform, dan estimasi pendapatan bersih pada
+              periode {periodLabel}.
+            </p>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="bg-slate-50 text-xs font-semibold text-slate-600 text-left">
+                  <th className="px-5 py-2.5">Sumber</th>
+                  <th className="px-5 py-2.5 text-right">Order</th>
+                  <th className="px-5 py-2.5 text-right">Omzet Kotor</th>
+                  <th className="px-5 py-2.5 text-right">Komisi</th>
+                  <th className="px-5 py-2.5 text-right">Bersih</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {report.channelBreakdown.map((c) => (
+                  <tr key={c.channel}>
+                    <td className="px-5 py-3 font-semibold text-slate-900">
+                      {c.channelName}
+                    </td>
+                    <td className="px-5 py-3 text-right font-mono tabular-nums text-slate-800">
+                      {c.orders}
+                    </td>
+                    <td className="px-5 py-3 text-right font-mono tabular-nums text-slate-900">
+                      {formatRupiah(c.revenue)}
+                    </td>
+                    <td className="px-5 py-3 text-right font-mono tabular-nums text-red-700">
+                      {c.commission > 0 ? `−${formatRupiah(c.commission)}` : "—"}
+                    </td>
+                    <td className="px-5 py-3 text-right font-mono font-bold tabular-nums text-emerald-800">
+                      {formatRupiah(c.net)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr className="bg-slate-50 font-bold text-slate-900">
+                  <td className="px-5 py-3">Total</td>
+                  <td className="px-5 py-3 text-right font-mono tabular-nums">
+                    {report.totalOrders}
+                  </td>
+                  <td className="px-5 py-3 text-right font-mono tabular-nums">
+                    {formatRupiah(report.totalRevenue)}
+                  </td>
+                  <td className="px-5 py-3 text-right font-mono tabular-nums text-red-700">
+                    {report.totalCommission > 0
+                      ? `−${formatRupiah(report.totalCommission)}`
+                      : "—"}
+                  </td>
+                  <td className="px-5 py-3 text-right font-mono tabular-nums text-emerald-800">
+                    {formatRupiah(report.netRevenue)}
+                  </td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </div>
+      )}
 
       {/* Menu Sales Breakdown — Responsive Cards (Mobile) + Table (Desktop) */}
       <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">

@@ -12,6 +12,7 @@ import {
   ChevronRight,
 } from "lucide-react";
 import { formatDateTimeWIB, formatRupiah, getTodayWIB } from "@/lib/format";
+import { paymentLabel } from "@/lib/channels";
 import type { Order, StoreSettings } from "@/lib/types";
 import { ReceiptModal } from "../ReceiptModal";
 
@@ -36,9 +37,7 @@ export function OrdersSection({
   const [statusFilter, setStatusFilter] = useState<
     "all" | "completed" | "cancelled"
   >("all");
-  const [paymentFilter, setPaymentFilter] = useState<"all" | "cash" | "qris">(
-    "all"
-  );
+  const [paymentFilter, setPaymentFilter] = useState<string>("all");
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(false);
   const [pageSize, setPageSize] = useState<number>(10);
@@ -142,14 +141,17 @@ export function OrdersSection({
   const filteredOrders = useMemo(() => {
     const q = search.trim().toLowerCase();
     return orders.filter((o) => {
-      if (paymentFilter !== "all" && o.paymentMethod !== paymentFilter) {
+      if (paymentFilter.startsWith("ch:")) {
+        if (o.channel !== paymentFilter.slice(3)) return false;
+      } else if (paymentFilter !== "all" && o.paymentMethod !== paymentFilter) {
         return false;
       }
       if (
         q &&
         !o.orderNumber.toLowerCase().includes(q) &&
         !o.customerName.toLowerCase().includes(q) &&
-        !o.cashierName.toLowerCase().includes(q)
+        !o.cashierName.toLowerCase().includes(q) &&
+        !(o.externalRef ?? "").toLowerCase().includes(q)
       ) {
         return false;
       }
@@ -224,7 +226,7 @@ export function OrdersSection({
               id="orders-payment-filter"
               value={paymentFilter}
               onChange={(e) => {
-                setPaymentFilter(e.target.value as "all" | "cash" | "qris");
+                setPaymentFilter(e.target.value);
                 setCurrentPage(1);
               }}
               className="min-h-[38px] rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-900 bg-white"
@@ -232,6 +234,16 @@ export function OrdersSection({
               <option value="all">Semua Pembayaran</option>
               <option value="cash">Tunai</option>
               <option value="qris">QRIS</option>
+              {(settings.platforms ?? []).length > 0 && (
+                <>
+                  <option value="platform">Semua Ojol</option>
+                  {(settings.platforms ?? []).map((p) => (
+                    <option key={p.slug} value={`ch:${p.slug}`}>
+                      {p.name}
+                    </option>
+                  ))}
+                </>
+              )}
             </select>
             <button
               type="button"
@@ -353,9 +365,20 @@ export function OrdersSection({
                     >
                       {order.status === "completed" ? "Selesai" : "Dibatalkan"}
                     </span>
-                    <span className="inline-flex items-center text-xs font-semibold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 whitespace-nowrap">
-                      {order.paymentMethod === "cash" ? "Tunai" : "QRIS"}
+                    <span
+                      className={`inline-flex items-center text-xs font-semibold px-2 py-0.5 rounded-md whitespace-nowrap ${
+                        order.paymentMethod === "platform"
+                          ? "bg-amber-100 text-amber-900"
+                          : "bg-slate-100 text-slate-700"
+                      }`}
+                    >
+                      {paymentLabel(order)}
                     </span>
+                    {order.paymentMethod === "platform" && order.externalRef && (
+                      <span className="text-xs font-mono text-slate-600">
+                        #{order.externalRef}
+                      </span>
+                    )}
                   </div>
 
                   <div className="text-sm font-semibold text-slate-900">

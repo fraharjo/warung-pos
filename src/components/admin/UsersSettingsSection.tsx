@@ -11,7 +11,12 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import type { StoreSettings, User, UserRole } from "@/lib/types";
+import type {
+  PlatformConfig,
+  StoreSettings,
+  User,
+  UserRole,
+} from "@/lib/types";
 import { ConfirmModal } from "../ConfirmModal";
 import { BrandLogo } from "../BrandLogo";
 
@@ -99,6 +104,37 @@ export function UsersSettingsSection({
   // Quick notes manager
   const [newQuickNote, setNewQuickNote] = useState("");
   const [savingQuickNotes, setSavingQuickNotes] = useState(false);
+
+  // Ojol platform manager
+  const [platformDraft, setPlatformDraft] = useState<PlatformConfig[]>(
+    initialSettings.platforms ?? []
+  );
+  const [savingPlatforms, setSavingPlatforms] = useState(false);
+
+  async function savePlatforms() {
+    setSavingPlatforms(true);
+    try {
+      const res = await fetch("/api/settings/platforms", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ platforms: platformDraft }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        onNotify("error", data.error || "Gagal menyimpan platform ojol");
+        return;
+      }
+      setPlatformDraft(data.platforms);
+      const updated = { ...settings, platforms: data.platforms };
+      setSettings(updated);
+      onSettingsUpdated(updated);
+      onNotify("success", "Pengaturan platform ojol disimpan");
+    } catch {
+      onNotify("error", "Koneksi gagal saat menyimpan platform ojol");
+    } finally {
+      setSavingPlatforms(false);
+    }
+  }
 
   async function persistQuickNotes(nextNotes: string[]) {
     setSavingQuickNotes(true);
@@ -716,6 +752,106 @@ export function UsersSettingsSection({
               Tambah
             </button>
           </form>
+        </div>
+
+        {/* Ojol Platform Manager */}
+        <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-3.5">
+          <div>
+            <h3 className="font-bold text-slate-900 text-sm">
+              Platform Ojol (GoFood, GrabFood, ShopeeFood)
+            </h3>
+            <p className="text-xs text-slate-600 mt-0.5">
+              Atur nama platform dan komisi (%) agar laporan menampilkan omzet
+              kotor dan pendapatan bersih. Maksimal 8 platform.
+            </p>
+          </div>
+
+          <div className="space-y-2">
+            {platformDraft.length === 0 && (
+              <p className="text-xs text-slate-500 italic">
+                Belum ada platform. Pilihan Sumber Order di kasir akan
+                disembunyikan.
+              </p>
+            )}
+            {platformDraft.map((p, idx) => (
+              <div key={p.slug || idx} className="flex items-center gap-2">
+                <input
+                  type="text"
+                  aria-label={`Nama platform ${idx + 1}`}
+                  maxLength={24}
+                  value={p.name}
+                  onChange={(e) =>
+                    setPlatformDraft((prev) =>
+                      prev.map((item, i) =>
+                        i === idx ? { ...item, name: e.target.value } : item
+                      )
+                    )
+                  }
+                  className="flex-1 min-w-0 min-h-[40px] rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                />
+                <div className="relative w-24 shrink-0">
+                  <input
+                    type="number"
+                    aria-label={`Komisi ${p.name || "platform"} (persen)`}
+                    min={0}
+                    max={100}
+                    step={0.5}
+                    value={p.commissionPct}
+                    onChange={(e) =>
+                      setPlatformDraft((prev) =>
+                        prev.map((item, i) =>
+                          i === idx
+                            ? { ...item, commissionPct: Number(e.target.value) }
+                            : item
+                        )
+                      )
+                    }
+                    className="w-full min-h-[40px] rounded-lg border border-slate-300 pl-3 pr-7 py-2 text-sm font-mono text-slate-900 tabular-nums"
+                  />
+                  <span
+                    aria-hidden="true"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-500"
+                  >
+                    %
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPlatformDraft((prev) => prev.filter((_, i) => i !== idx))
+                  }
+                  aria-label={`Hapus platform ${p.name}`}
+                  className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg border border-slate-300 bg-white text-red-700 hover:bg-red-50 cursor-pointer shrink-0"
+                >
+                  <Trash2 className="w-4 h-4" aria-hidden="true" />
+                </button>
+              </div>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              disabled={platformDraft.length >= 8}
+              onClick={() =>
+                setPlatformDraft((prev) => [
+                  ...prev,
+                  { slug: "", name: "", commissionPct: 20 },
+                ])
+              }
+              className="min-h-[38px] px-3.5 py-1.5 rounded-lg border border-dashed border-slate-300 text-xs font-semibold text-slate-700 hover:border-slate-500 hover:text-slate-900 disabled:text-slate-400 disabled:cursor-not-allowed cursor-pointer"
+            >
+              + Tambah Platform
+            </button>
+            <button
+              type="button"
+              disabled={savingPlatforms}
+              onClick={savePlatforms}
+              className="min-h-[38px] px-4 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-600 text-white text-xs font-bold cursor-pointer"
+            >
+              {savingPlatforms ? "Menyimpan..." : "Simpan Platform"}
+            </button>
+          </div>
         </div>
 
         {/* Quiet Collapsible System Storage Info (no developer jargon dominating owner UI) */}

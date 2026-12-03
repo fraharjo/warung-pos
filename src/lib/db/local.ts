@@ -25,6 +25,14 @@ import type {
 } from "../types";
 import type { DatabaseAdapter, RateLimitResult } from "./interface";
 import {
+  buildChannelBreakdown,
+  computeCommission,
+  DEFAULT_PLATFORMS,
+  DIRECT_CHANNEL,
+  DIRECT_CHANNEL_NAME,
+  resolvePlatform,
+} from "../channels";
+import {
   DEFAULT_CATEGORIES,
   DEFAULT_MENUS,
   DEFAULT_QUICK_NOTES,
@@ -125,14 +133,23 @@ function buildInitialData(): LocalStoreData {
 }
 
 export class LocalJsonDatabase implements DatabaseAdapter {
-  readonly adapterVersion = 9;
+  readonly adapterVersion = 10;
   private writeQueue: Promise<unknown> = Promise.resolve();
   private rateLimits = new Map<string, { count: number; resetAt: number }>();
 
   private async readData(): Promise<LocalStoreData> {
     try {
       const raw = await fs.readFile(DATA_FILE, "utf8");
-      return JSON.parse(raw) as LocalStoreData;
+      const data = JSON.parse(raw) as LocalStoreData;
+      for (const o of data.orders) {
+        o.channel = o.channel || DIRECT_CHANNEL;
+        o.channelName =
+          o.channelName ||
+          (o.channel === DIRECT_CHANNEL ? DIRECT_CHANNEL_NAME : o.channel);
+        o.externalRef = o.externalRef ?? "";
+        o.commissionPct = o.commissionPct ?? 0;
+      }
+      return data;
     } catch {
       const initial = buildInitialData();
       await this.writeData(initial);
@@ -571,8 +588,31 @@ export class LocalJsonDatabase implements DatabaseAdapter {
         totalAmount += menu.price * qty;
       }
 
+      const channel = (input.channel || DIRECT_CHANNEL).trim();
+      let channelName = DIRECT_CHANNEL_NAME;
+      let commissionPct = 0;
+      let paymentMethod = input.paymentMethod;
+      if (channel !== DIRECT_CHANNEL) {
+        const platform = resolvePlatform(
+          {
+            platforms: Array.isArray(data.settings.platforms)
+              ? data.settings.platforms
+              : DEFAULT_PLATFORMS,
+          },
+          channel
+        );
+        if (!platform) {
+          throw new AppError("Platform order tidak dikenal", 400);
+        }
+        channelName = platform.name;
+        commissionPct = platform.commissionPct;
+        paymentMethod = "platform";
+      } else if (paymentMethod === "platform") {
+        throw new AppError("Pilih platform untuk order ojol", 400);
+      }
+
       const amountPaid =
-        input.paymentMethod === "qris"
+        paymentMethod === "qris" || paymentMethod === "platform"
           ? totalAmount
           : Math.round(input.amountPaid);
 
@@ -625,11 +665,16 @@ export class LocalJsonDatabase implements DatabaseAdapter {
         cashierId: actor.userId,
         cashierName: actor.name,
         totalAmount,
-        paymentMethod: input.paymentMethod,
+        paymentMethod,
         amountPaid,
         changeAmount: amountPaid - totalAmount,
         status: "completed",
         notes: input.notes?.trim() || "",
+        channel,
+        channelName,
+        externalRef:
+          channel === DIRECT_CHANNEL ? "" : (input.externalRef ?? "").trim(),
+        commissionPct,
         cancelReason: null,
         cancelledByName: null,
         cancelledAt: null,
@@ -739,6 +784,8 @@ export class LocalJsonDatabase implements DatabaseAdapter {
     let qrisRevenue = 0;
     let cashOrders = 0;
     let qrisOrders = 0;
+    let platformRevenue = 0;
+    let platformOrders = 0;
 
     const menuMap = new Map<number, MenuSalesSummary>();
     for (const m of data.menus) {
@@ -762,6 +809,9 @@ export class LocalJsonDatabase implements DatabaseAdapter {
       if (order.paymentMethod === "cash") {
         cashRevenue += order.totalAmount;
         cashOrders += 1;
+      } else if (order.paymentMethod === "platform") {
+        platformRevenue += order.totalAmount;
+        platformOrders += 1;
       } else {
         qrisRevenue += order.totalAmount;
         qrisOrders += 1;
@@ -808,6 +858,12 @@ export class LocalJsonDatabase implements DatabaseAdapter {
       .map(([date, val]) => ({ date, revenue: val.revenue, orders: val.orders }))
       .sort((a, b) => a.date.localeCompare(b.date));
 
+    const channelBreakdown = buildChannelBreakdown(completed);
+    const totalCommission = channelBreakdown.reduce(
+      (sum, c) => sum + c.commission,
+      0
+    );
+
     return {
       dateFrom,
       dateTo,
@@ -818,6 +874,11 @@ export class LocalJsonDatabase implements DatabaseAdapter {
       qrisRevenue,
       cashOrders,
       qrisOrders,
+      platformRevenue,
+      platformOrders,
+      totalCommission,
+      netRevenue: totalRevenue - totalCommission,
+      channelBreakdown,
       menuSales,
       dailyBreakdown,
     };
@@ -831,6 +892,9 @@ export class LocalJsonDatabase implements DatabaseAdapter {
       quickNotes: Array.isArray(data.settings.quickNotes)
         ? data.settings.quickNotes
         : [...DEFAULT_QUICK_NOTES],
+      platforms: Array.isArray(data.settings.platforms)
+        ? data.settings.platforms
+        : DEFAULT_PLATFORMS.map((p) => ({ ...p })),
     };
   }
 
@@ -866,6 +930,12 @@ export class LocalJsonDatabase implements DatabaseAdapter {
             : Array.isArray(data.settings.quickNotes)
             ? data.settings.quickNotes
             : [...DEFAULT_QUICK_NOTES],
+        platforms:
+          settings.platforms !== undefined
+            ? settings.platforms
+            : Array.isArray(data.settings.platforms)
+            ? data.settings.platforms
+            : DEFAULT_PLATFORMS.map((p) => ({ ...p })),
       };
       return { ...data.settings };
     });
@@ -892,6 +962,7 @@ export class LocalJsonDatabase implements DatabaseAdapter {
       data.settings = {
         ...data.settings,
         quickNotes: [...DEFAULT_QUICK_NOTES],
+        platforms: DEFAULT_PLATFORMS.map((p) => ({ ...p })),
       };
       data.users = [
         {

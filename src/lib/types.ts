@@ -8,7 +8,13 @@ export interface CategoryItem {
   sortOrder: number;
 }
 
-export type PaymentMethod = "cash" | "qris";
+export type PaymentMethod = "cash" | "qris" | "platform";
+
+export interface PlatformConfig {
+  slug: string;
+  name: string;
+  commissionPct: number;
+}
 
 export type OrderStatus = "completed" | "cancelled";
 
@@ -70,6 +76,10 @@ export interface Order {
   changeAmount: number;
   status: OrderStatus;
   notes: string;
+  channel: string;
+  channelName: string;
+  externalRef: string;
+  commissionPct: number;
   cancelReason: string | null;
   cancelledByName: string | null;
   cancelledAt: string | null;
@@ -96,6 +106,7 @@ export interface StoreSettings {
   receiptFooter: string;
   storeLogo: string;
   quickNotes: string[];
+  platforms: PlatformConfig[];
 }
 
 export interface MenuSalesSummary {
@@ -106,6 +117,15 @@ export interface MenuSalesSummary {
   currentStock: number;
   quantitySold: number;
   totalRevenue: number;
+}
+
+export interface ChannelSalesSummary {
+  channel: string;
+  channelName: string;
+  orders: number;
+  revenue: number;
+  commission: number;
+  net: number;
 }
 
 export interface DailySalesPoint {
@@ -124,6 +144,11 @@ export interface SalesReport {
   qrisRevenue: number;
   cashOrders: number;
   qrisOrders: number;
+  platformRevenue: number;
+  platformOrders: number;
+  totalCommission: number;
+  netRevenue: number;
+  channelBreakdown: ChannelSalesSummary[];
   menuSales: MenuSalesSummary[];
   dailyBreakdown: DailySalesPoint[];
 }
@@ -133,6 +158,8 @@ export interface CreateOrderInput {
   paymentMethod: PaymentMethod;
   amountPaid: number;
   notes?: string;
+  channel?: string;
+  externalRef?: string;
   items: Array<{
     menuId: number;
     quantity: number;

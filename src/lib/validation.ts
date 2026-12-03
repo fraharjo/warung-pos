@@ -6,6 +6,7 @@ import type {
   CreateUserInput,
   OrderStatus,
   PaymentMethod,
+  PlatformConfig,
   StoreSettings,
   UpdateMenuInput,
   UpdateUserInput,
@@ -123,9 +124,25 @@ export function validateCreateOrderInput(
   body: Record<string, unknown>
 ): CreateOrderInput {
   const paymentMethod = body.paymentMethod;
-  if (paymentMethod !== "cash" && paymentMethod !== "qris") {
-    throw new AppError("Metode pembayaran harus cash atau qris", 400);
+  if (
+    paymentMethod !== "cash" &&
+    paymentMethod !== "qris" &&
+    paymentMethod !== "platform"
+  ) {
+    throw new AppError("Metode pembayaran tidak valid", 400);
   }
+
+  let channel: string | undefined;
+  if (body.channel !== undefined && body.channel !== null && body.channel !== "") {
+    if (typeof body.channel !== "string" || !/^[a-z0-9-]{1,30}$/.test(body.channel)) {
+      throw new AppError("Sumber order tidak valid", 400);
+    }
+    channel = body.channel;
+  }
+  const externalRef =
+    typeof body.externalRef === "string"
+      ? body.externalRef.trim().slice(0, 40)
+      : undefined;
 
   const amountPaid =
     typeof body.amountPaid === "number" && Number.isFinite(body.amountPaid)
@@ -170,8 +187,68 @@ export function validateCreateOrderInput(
     paymentMethod: paymentMethod as PaymentMethod,
     amountPaid,
     notes,
+    channel,
+    externalRef,
     items,
   };
+}
+
+function slugifyPlatform(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 30);
+}
+
+export function validatePlatforms(raw: unknown): PlatformConfig[] {
+  if (!Array.isArray(raw)) {
+    throw new AppError("Daftar platform harus berupa array", 400);
+  }
+  if (raw.length > 8) {
+    throw new AppError("Maksimal 8 platform ojol", 400);
+  }
+  const usedSlugs = new Set<string>(["direct"]);
+  const usedNames = new Set<string>();
+  const result: PlatformConfig[] = [];
+  for (const item of raw) {
+    if (!isRecord(item)) {
+      throw new AppError("Format platform tidak valid", 400);
+    }
+    const name = typeof item.name === "string" ? item.name.trim() : "";
+    if (!name || name.length > 24) {
+      throw new AppError("Nama platform wajib diisi (maksimal 24 karakter)", 400);
+    }
+    if (usedNames.has(name.toLowerCase())) {
+      throw new AppError(`Platform "${name}" duplikat`, 400);
+    }
+    usedNames.add(name.toLowerCase());
+
+    const commissionPct = Number(item.commissionPct);
+    if (!Number.isFinite(commissionPct) || commissionPct < 0 || commissionPct > 100) {
+      throw new AppError("Komisi harus antara 0 sampai 100 persen", 400);
+    }
+
+    let slug =
+      typeof item.slug === "string" && /^[a-z0-9-]{1,30}$/.test(item.slug)
+        ? item.slug
+        : slugifyPlatform(name);
+    if (!slug) {
+      throw new AppError("Nama platform harus mengandung huruf atau angka", 400);
+    }
+    const baseSlug = slug;
+    let counter = 2;
+    while (usedSlugs.has(slug)) {
+      slug = `${baseSlug}-${counter++}`.slice(0, 30);
+    }
+    usedSlugs.add(slug);
+    result.push({
+      slug,
+      name,
+      commissionPct: Math.round(commissionPct * 100) / 100,
+    });
+  }
+  return result;
 }
 
 export function validateCreateMenuInput(
@@ -367,6 +444,9 @@ export function validateUpdateSettingsInput(
   }
   if (body.quickNotes !== undefined) {
     out.quickNotes = validateQuickNotes(body.quickNotes);
+  }
+  if (body.platforms !== undefined) {
+    out.platforms = validatePlatforms(body.platforms);
   }
   return out;
 }

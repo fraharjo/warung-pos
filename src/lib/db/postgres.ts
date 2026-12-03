@@ -15,6 +15,7 @@ import type {
   OrderItem,
   OrderStatus,
   PaymentMethod,
+  PlatformConfig,
   SalesReport,
   SessionUser,
   StockLog,
@@ -27,6 +28,12 @@ import type {
   UserRole,
 } from "../types";
 import type { DatabaseAdapter, RateLimitResult } from "./interface";
+import {
+  buildChannelBreakdown,
+  DEFAULT_PLATFORMS,
+  DIRECT_CHANNEL,
+  DIRECT_CHANNEL_NAME,
+} from "../channels";
 import {
   DEFAULT_CATEGORIES,
   DEFAULT_MENUS,
@@ -55,6 +62,30 @@ function parseQuickNotes(raw: unknown): string[] {
   return [...DEFAULT_QUICK_NOTES];
 }
 
+function parsePlatforms(raw: unknown): PlatformConfig[] {
+  const fallback = DEFAULT_PLATFORMS.map((p) => ({ ...p }));
+  if (typeof raw !== "string" || !raw.trim()) return fallback;
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return fallback;
+    return parsed
+      .filter(
+        (p): p is PlatformConfig =>
+          p &&
+          typeof p.slug === "string" &&
+          typeof p.name === "string" &&
+          typeof p.commissionPct === "number"
+      )
+      .map((p) => ({
+        slug: p.slug,
+        name: p.name,
+        commissionPct: p.commissionPct,
+      }));
+  } catch {
+    return fallback;
+  }
+}
+
 function mapMenuRow(row: Record<string, unknown>): Menu {
   return {
     id: Number(row.id),
@@ -81,7 +112,7 @@ function mapUserRow(row: Record<string, unknown>): User {
 }
 
 export class PostgresDatabase implements DatabaseAdapter {
-  readonly adapterVersion = 9;
+  readonly adapterVersion = 10;
   private pool: Pool;
   private initPromise: Promise<void> | null = null;
 
@@ -145,7 +176,7 @@ export class PostgresDatabase implements DatabaseAdapter {
           cashier_id INTEGER NOT NULL,
           cashier_name TEXT NOT NULL,
           total_amount INTEGER NOT NULL,
-          payment_method TEXT NOT NULL CHECK (payment_method IN ('cash', 'qris')),
+          payment_method TEXT NOT NULL,
           amount_paid INTEGER NOT NULL,
           change_amount INTEGER NOT NULL DEFAULT 0,
           status TEXT NOT NULL DEFAULT 'completed' CHECK (status IN ('completed', 'cancelled')),
@@ -190,6 +221,12 @@ export class PostgresDatabase implements DatabaseAdapter {
 
         ALTER TABLE store_settings ADD COLUMN IF NOT EXISTS store_logo TEXT NOT NULL DEFAULT '';
         ALTER TABLE store_settings ADD COLUMN IF NOT EXISTS quick_notes TEXT NOT NULL DEFAULT '';
+        ALTER TABLE store_settings ADD COLUMN IF NOT EXISTS platforms TEXT NOT NULL DEFAULT '';
+        ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_payment_method_check;
+        ALTER TABLE orders ADD COLUMN IF NOT EXISTS channel TEXT NOT NULL DEFAULT 'direct';
+        ALTER TABLE orders ADD COLUMN IF NOT EXISTS channel_name TEXT NOT NULL DEFAULT 'Langsung';
+        ALTER TABLE orders ADD COLUMN IF NOT EXISTS external_ref TEXT NOT NULL DEFAULT '';
+        ALTER TABLE orders ADD COLUMN IF NOT EXISTS commission_pct REAL NOT NULL DEFAULT 0;
         ALTER TABLE menus ADD COLUMN IF NOT EXISTS image_url TEXT NOT NULL DEFAULT '';
         ALTER TABLE users ADD COLUMN IF NOT EXISTS password_changed_at TIMESTAMPTZ;
 
@@ -751,6 +788,25 @@ export class PostgresDatabase implements DatabaseAdapter {
       merged.set(item.menuId, (merged.get(item.menuId) ?? 0) + qty);
     }
 
+    const channel = (input.channel || DIRECT_CHANNEL).trim();
+    let channelName = DIRECT_CHANNEL_NAME;
+    let commissionPct = 0;
+    let paymentMethod = input.paymentMethod;
+    if (channel !== DIRECT_CHANNEL) {
+      const currentSettings = await this.getSettings();
+      const platform = currentSettings.platforms.find((p) => p.slug === channel);
+      if (!platform) {
+        throw new AppError("Platform order tidak dikenal", 400);
+      }
+      channelName = platform.name;
+      commissionPct = platform.commissionPct;
+      paymentMethod = "platform";
+    } else if (paymentMethod === "platform") {
+      throw new AppError("Pilih platform untuk order ojol", 400);
+    }
+    const externalRef =
+      channel === DIRECT_CHANNEL ? "" : (input.externalRef ?? "").trim();
+
     return this.withTx(async (client) => {
       const menuIds = Array.from(merged.keys()).sort((a, b) => a - b);
       const resolvedItems: Array<{ menu: Menu; qty: number }> = [];
@@ -777,7 +833,7 @@ export class PostgresDatabase implements DatabaseAdapter {
       }
 
       const amountPaid =
-        input.paymentMethod === "qris"
+        paymentMethod === "qris" || paymentMethod === "platform"
           ? totalAmount
           : Math.round(input.amountPaid);
 
@@ -809,9 +865,10 @@ export class PostgresDatabase implements DatabaseAdapter {
       const orderRes = await client.query(
         `INSERT INTO orders (
            order_number, customer_name, cashier_id, cashier_name,
-           total_amount, payment_method, amount_paid, change_amount, status, notes
+           total_amount, payment_method, amount_paid, change_amount, status, notes,
+           channel, channel_name, external_ref, commission_pct
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'completed', $9)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'completed', $9, $10, $11, $12, $13)
          RETURNING *`,
         [
           orderNumber,
@@ -819,10 +876,14 @@ export class PostgresDatabase implements DatabaseAdapter {
           actor.userId,
           actor.name,
           totalAmount,
-          input.paymentMethod,
+          paymentMethod,
           amountPaid,
           amountPaid - totalAmount,
           input.notes?.trim() || "",
+          channel,
+          channelName,
+          externalRef,
+          commissionPct,
         ]
       );
       const orderRow = orderRes.rows[0];
@@ -879,6 +940,12 @@ export class PostgresDatabase implements DatabaseAdapter {
       changeAmount: Number(row.change_amount),
       status: String(row.status) as OrderStatus,
       notes: String(row.notes || ""),
+      channel: row.channel ? String(row.channel) : DIRECT_CHANNEL,
+      channelName: row.channel_name
+        ? String(row.channel_name)
+        : DIRECT_CHANNEL_NAME,
+      externalRef: String(row.external_ref || ""),
+      commissionPct: Number(row.commission_pct || 0),
       cancelReason: row.cancel_reason ? String(row.cancel_reason) : null,
       cancelledByName: row.cancelled_by_name ? String(row.cancelled_by_name) : null,
       cancelledAt: row.cancelled_at
@@ -1051,6 +1118,8 @@ export class PostgresDatabase implements DatabaseAdapter {
     let qrisRevenue = 0;
     let cashOrders = 0;
     let qrisOrders = 0;
+    let platformRevenue = 0;
+    let platformOrders = 0;
 
     const menuMap = new Map<number, MenuSalesSummary>();
     for (const m of menus) {
@@ -1074,6 +1143,9 @@ export class PostgresDatabase implements DatabaseAdapter {
       if (order.paymentMethod === "cash") {
         cashRevenue += order.totalAmount;
         cashOrders += 1;
+      } else if (order.paymentMethod === "platform") {
+        platformRevenue += order.totalAmount;
+        platformOrders += 1;
       } else {
         qrisRevenue += order.totalAmount;
         qrisOrders += 1;
@@ -1118,6 +1190,12 @@ export class PostgresDatabase implements DatabaseAdapter {
       .map(([date, val]) => ({ date, revenue: val.revenue, orders: val.orders }))
       .sort((a, b) => a.date.localeCompare(b.date));
 
+    const channelBreakdown = buildChannelBreakdown(completed);
+    const totalCommission = channelBreakdown.reduce(
+      (sum, c) => sum + c.commission,
+      0
+    );
+
     return {
       dateFrom,
       dateTo,
@@ -1128,6 +1206,11 @@ export class PostgresDatabase implements DatabaseAdapter {
       qrisRevenue,
       cashOrders,
       qrisOrders,
+      platformRevenue,
+      platformOrders,
+      totalCommission,
+      netRevenue: totalRevenue - totalCommission,
+      channelBreakdown,
       menuSales,
       dailyBreakdown,
     };
@@ -1145,6 +1228,7 @@ export class PostgresDatabase implements DatabaseAdapter {
       receiptFooter: String(r.receipt_footer),
       storeLogo: r.store_logo ? String(r.store_logo) : "",
       quickNotes: parseQuickNotes(r.quick_notes),
+      platforms: parsePlatforms(r.platforms),
     };
   }
 
@@ -1175,11 +1259,13 @@ export class PostgresDatabase implements DatabaseAdapter {
         settings.storeLogo !== undefined ? settings.storeLogo : cur.storeLogo,
       quickNotes:
         settings.quickNotes !== undefined ? settings.quickNotes : cur.quickNotes,
+      platforms:
+        settings.platforms !== undefined ? settings.platforms : cur.platforms,
     };
 
     await this.pool.query(
       `UPDATE store_settings
-       SET store_name = $1, store_address = $2, store_phone = $3, receipt_footer = $4, store_logo = $5, quick_notes = $6
+       SET store_name = $1, store_address = $2, store_phone = $3, receipt_footer = $4, store_logo = $5, quick_notes = $6, platforms = $7
        WHERE id = 1`,
       [
         next.storeName,
@@ -1188,6 +1274,7 @@ export class PostgresDatabase implements DatabaseAdapter {
         next.receiptFooter,
         next.storeLogo,
         JSON.stringify(next.quickNotes),
+        JSON.stringify(next.platforms),
       ]
     );
     return next;
@@ -1239,8 +1326,8 @@ export class PostgresDatabase implements DatabaseAdapter {
         ]
       );
       await client.query(
-        "UPDATE store_settings SET quick_notes = $1 WHERE id = 1",
-        [JSON.stringify(DEFAULT_QUICK_NOTES)]
+        "UPDATE store_settings SET quick_notes = $1, platforms = $2 WHERE id = 1",
+        [JSON.stringify(DEFAULT_QUICK_NOTES), JSON.stringify(DEFAULT_PLATFORMS)]
       );
     });
   }

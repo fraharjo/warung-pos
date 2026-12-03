@@ -1,4 +1,5 @@
 import type { CategoryItem, MenuCategory, StoreSettings } from "../types";
+import { DEFAULT_PLATFORMS } from "../channels";
 
 export const DEFAULT_CATEGORIES: CategoryItem[] = [
   { slug: "ayam", name: "Ayam Bakar", sortOrder: 1 },
@@ -21,6 +22,7 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   receiptFooter: "Terima kasih atas pesanannya! Selamat menikmati.",
   storeLogo: "",
   quickNotes: [...DEFAULT_QUICK_NOTES],
+  platforms: DEFAULT_PLATFORMS.map((p) => ({ ...p })),
 };
 
 export const DEFAULT_MENUS: Array<{

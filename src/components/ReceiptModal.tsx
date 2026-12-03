@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useId, useState } from "react";
 import { Printer, X, CheckCircle2, Ban, Banknote, QrCode } from "lucide-react";
 import { formatDateTimeWIB, formatRupiah } from "@/lib/format";
+import { paymentLabel } from "@/lib/channels";
 import type { Order, StoreSettings } from "@/lib/types";
 
 type PaperWidth = 58 | 80;
@@ -119,6 +120,8 @@ function printThermalReceipt(
       <div class="row"><span>Waktu</span><span>${escapeHtml(formatDateTimeWIB(order.createdAt))}</span></div>
       <div class="row"><span>Kasir</span><span>${escapeHtml(order.cashierName)}</span></div>
       <div class="row"><span>Pelanggan</span><span class="bold">${escapeHtml(order.customerName)}</span></div>
+      ${order.paymentMethod === "platform" ? `<div class="row"><span>Sumber</span><span class="bold">${escapeHtml(order.channelName)}</span></div>` : ""}
+      ${order.paymentMethod === "platform" && order.externalRef ? `<div class="row"><span>No Ref</span><span>${escapeHtml(order.externalRef)}</span></div>` : ""}
       ${order.status === "cancelled" ? `<div class="cancelled">*** DIBATALKAN ***</div>` : ""}
     </div>
 
@@ -130,7 +133,7 @@ function printThermalReceipt(
 
     <div class="meta">
       <div class="row total-row"><span>TOTAL</span><span>${escapeHtml(formatRupiah(order.totalAmount))}</span></div>
-      <div class="row"><span>Bayar (${order.paymentMethod === "cash" ? "Tunai" : "QRIS"})</span><span>${escapeHtml(formatRupiah(order.amountPaid))}</span></div>
+      <div class="row"><span>Bayar (${escapeHtml(paymentLabel(order))})</span><span>${escapeHtml(formatRupiah(order.amountPaid))}</span></div>
       ${
         order.paymentMethod === "cash"
           ? `<div class="row bold"><span>Kembali</span><span>${escapeHtml(formatRupiah(order.changeAmount))}</span></div>`
@@ -345,7 +348,9 @@ export function ReceiptModal({
                 <div>
                   <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-300">
                     <QrCode className="w-4 h-4 text-emerald-400" aria-hidden="true" />
-                    Lunas via QRIS
+                    {order.paymentMethod === "platform"
+                      ? `Order ${order.channelName}`
+                      : "Lunas via QRIS"}
                   </div>
                   <div className="mt-1 text-2xl font-extrabold font-mono tabular-nums text-white">
                     {formatRupiah(order.totalAmount)}
@@ -432,6 +437,22 @@ export function ReceiptModal({
                   {order.customerName}
                 </span>
               </div>
+              {order.paymentMethod === "platform" && (
+                <>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-600">Sumber</span>
+                    <span className="font-semibold text-slate-900">
+                      {order.channelName}
+                    </span>
+                  </div>
+                  {order.externalRef && (
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-600">No Ref</span>
+                      <span>{order.externalRef}</span>
+                    </div>
+                  )}
+                </>
+              )}
               {order.status === "cancelled" && (
                 <div className="text-center font-bold text-red-700 border border-red-400 rounded py-0.5 mt-1">
                   *** DIBATALKAN ***
@@ -466,7 +487,7 @@ export function ReceiptModal({
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-600">
-                  Bayar ({order.paymentMethod === "cash" ? "Tunai" : "QRIS"})
+                  Bayar ({paymentLabel(order)})
                 </span>
                 <span>{formatRupiah(order.amountPaid)}</span>
               </div>
