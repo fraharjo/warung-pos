@@ -145,9 +145,6 @@ export function CloseShiftModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="close-shift-title"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !submitting) onClose();
-      }}
     >
       <form
         onSubmit={handleSubmit}
