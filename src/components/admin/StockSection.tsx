@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import {
   Plus,
   Minus,
@@ -8,8 +8,10 @@ import {
   ChevronLeft,
   ChevronRight,
   Package,
+  CalendarCheck,
+  X,
 } from "lucide-react";
-import { formatDateTimeWIB, REASON_LABELS } from "@/lib/format";
+import { formatDateTimeWIB, getTodayWIB, REASON_LABELS } from "@/lib/format";
 import type { Menu, StockLog } from "@/lib/types";
 import { ConfirmModal } from "../ConfirmModal";
 
@@ -26,24 +28,38 @@ interface PendingQuickAdjust {
 
 const PAGE_SIZE_OPTIONS = [10, 20, 50] as const;
 
+const REDUCTION_REASONS = [
+  "Rusak / Basi",
+  "Dimakan Staf",
+  "Salah Hitung",
+  "Lainnya",
+] as const;
+
 export function StockSection({
   initialStockMenus,
   initialLogs,
   onNotify,
 }: StockSectionProps) {
+  const today = getTodayWIB();
+  const openingModalTitleId = useId();
   const [stockMenus, setStockMenus] = useState<Menu[]>(initialStockMenus);
   const [logs, setLogs] = useState<StockLog[]>(initialLogs);
   const [savingId, setSavingId] = useState<number | null>(null);
 
   // Per-menu adjustment form state
   const [customInputs, setCustomInputs] = useState<
-    Record<number, { qty: string; note: string }>
+    Record<number, { qty: string; note: string; reduceReason: string }>
   >({});
 
   // Quick-add confirmation modal state
   const [pendingQuick, setPendingQuick] = useState<PendingQuickAdjust | null>(
     null
   );
+
+  // Set daily opening stock modal state
+  const [openingModalOpen, setOpeningModalOpen] = useState(false);
+  const [openingValues, setOpeningValues] = useState<Record<number, string>>({});
+  const [savingOpening, setSavingOpening] = useState(false);
 
   // Pagination state for Riwayat Pergerakan Stok
   const [pageSize, setPageSize] = useState<number>(10);
@@ -101,7 +117,11 @@ export function StockSection({
       onNotify("success", "Stok berhasil diperbarui");
       setCustomInputs((prev) => ({
         ...prev,
-        [menuId]: { qty: "", note: "" },
+        [menuId]: {
+          qty: "",
+          note: "",
+          reduceReason: prev[menuId]?.reduceReason || REDUCTION_REASONS[0],
+        },
       }));
       setCurrentPage(1);
       await reloadStock();
@@ -112,14 +132,72 @@ export function StockSection({
     }
   }
 
+  function openDailyOpeningModal() {
+    const init: Record<number, string> = {};
+    for (const m of stockMenus) {
+      const baseline =
+        m.dailyOpeningDate === today && (m.dailyOpeningStock ?? 0) > 0
+          ? m.dailyOpeningStock!
+          : m.stock;
+      init[m.id] = String(baseline);
+    }
+    setOpeningValues(init);
+    setOpeningModalOpen(true);
+  }
+
+  async function handleSaveOpeningStock(e: React.FormEvent) {
+    e.preventDefault();
+    if (stockMenus.length === 0) return;
+    setSavingOpening(true);
+    try {
+      const items = stockMenus.map((m) => {
+        const parsed = Math.max(0, Math.trunc(Number(openingValues[m.id] ?? 0)));
+        return {
+          menuId: m.id,
+          openingStock: Number.isFinite(parsed) ? parsed : 0,
+        };
+      });
+      const res = await fetch("/api/stock", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "set_opening", items }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        onNotify("error", data.error || "Gagal menyimpan stok awal hari ini");
+        return;
+      }
+      onNotify("success", "Stok awal hari ini berhasil disimpan");
+      setOpeningModalOpen(false);
+      setCurrentPage(1);
+      await reloadStock();
+    } catch {
+      onNotify("error", "Koneksi gagal saat menyimpan stok awal");
+    } finally {
+      setSavingOpening(false);
+    }
+  }
+
   return (
     <div className="space-y-5">
       {/* Section Header */}
-      <div>
-        <h2 className="font-bold text-slate-900 text-lg">Manajemen Stok Menu</h2>
-        <p className="text-xs text-slate-600 mt-0.5">
-          Tambah atau kurangi stok untuk setiap menu yang mengaktifkan pelacakan stok.
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h2 className="font-bold text-slate-900 text-lg">Manajemen Stok Menu</h2>
+          <p className="text-xs text-slate-600 mt-0.5">
+            Atur stok awal harian, tambah stok, atau catat pengurangan dengan alasan.
+          </p>
+        </div>
+        {stockMenus.length > 0 && (
+          <button
+            type="button"
+            onClick={openDailyOpeningModal}
+            className="min-h-[40px] inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold transition cursor-pointer whitespace-nowrap"
+          >
+            <CalendarCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>Set stok awal hari ini</span>
+          </button>
+        )}
       </div>
 
       {/* Per-Item Stock Cards */}
@@ -140,12 +218,22 @@ export function StockSection({
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {stockMenus.map((menu) => {
-            const form = customInputs[menu.id] ?? { qty: "", note: "" };
+            const form = customInputs[menu.id] ?? {
+              qty: "",
+              note: "",
+              reduceReason: REDUCTION_REASONS[0],
+            };
             const qtyNum = Math.trunc(Number(form.qty)) || 0;
-            const capacityPct = Math.min(
-              100,
-              Math.round((menu.stock / 30) * 100)
-            );
+            const hasTodayOpening =
+              menu.dailyOpeningDate === today &&
+              (menu.dailyOpeningStock ?? 0) > 0;
+            const openingBase = hasTodayOpening
+              ? menu.dailyOpeningStock!
+              : Math.max(menu.stock, 30);
+            const capacityPct =
+              openingBase > 0
+                ? Math.min(100, Math.round((menu.stock / openingBase) * 100))
+                : 0;
 
             return (
               <div
@@ -184,21 +272,42 @@ export function StockSection({
                   </div>
                 </div>
 
-                {/* Proportional Stock Capacity Bar */}
-                <div
-                  className="w-full h-2 rounded-full bg-slate-100 overflow-hidden"
-                  aria-hidden="true"
-                >
+                {/* Proportional Stock Capacity Bar (based on daily opening stock) */}
+                <div className="space-y-1.5">
                   <div
-                    className={`h-full rounded-full transition-all ${
-                      menu.stock === 0
-                        ? "bg-red-600"
-                        : menu.stock <= 5
-                        ? "bg-amber-600"
-                        : "bg-emerald-600"
-                    }`}
-                    style={{ width: `${capacityPct}%` }}
-                  />
+                    className="w-full h-2 rounded-full bg-slate-100 overflow-hidden"
+                    aria-hidden="true"
+                  >
+                    <div
+                      className={`h-full rounded-full transition-all ${
+                        menu.stock === 0
+                          ? "bg-red-600"
+                          : menu.stock <= 5
+                          ? "bg-amber-600"
+                          : "bg-emerald-600"
+                      }`}
+                      style={{ width: `${capacityPct}%` }}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] text-slate-600">
+                    {hasTodayOpening ? (
+                      <>
+                        <span>
+                          Stok awal hari ini:{" "}
+                          <strong className="font-mono text-slate-800">
+                            {menu.dailyOpeningStock}
+                          </strong>
+                        </span>
+                        <span className="font-mono font-semibold tabular-nums">
+                          {capacityPct}% tersisa
+                        </span>
+                      </>
+                    ) : (
+                      <span className="text-slate-500">
+                        Stok awal hari ini belum diatur
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 {/* Quick + Buttons (with safety confirmation) */}
@@ -254,7 +363,8 @@ export function StockSection({
                       <input
                         id={`stock-note-${menu.id}`}
                         type="text"
-                        placeholder="Catatan (misal: belanja pagi / rusak)"
+                        maxLength={100}
+                        placeholder="Catatan tambahan (opsional)"
                         value={form.note}
                         onChange={(e) =>
                           setCustomInputs((prev) => ({
@@ -266,6 +376,36 @@ export function StockSection({
                       />
                     </div>
                   </div>
+
+                  {/* Alasan pengurangan manual */}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-semibold text-slate-600 mr-0.5">
+                      Alasan kurangi:
+                    </span>
+                    {REDUCTION_REASONS.map((reason) => {
+                      const active = form.reduceReason === reason;
+                      return (
+                        <button
+                          key={reason}
+                          type="button"
+                          onClick={() =>
+                            setCustomInputs((prev) => ({
+                              ...prev,
+                              [menu.id]: { ...form, reduceReason: reason },
+                            }))
+                          }
+                          className={`px-2.5 py-1 rounded-md text-[11px] font-semibold border transition cursor-pointer ${
+                            active
+                              ? "bg-red-50 border-red-300 text-red-800"
+                              : "bg-white border-slate-200 text-slate-700 hover:bg-slate-50"
+                          }`}
+                        >
+                          {reason}
+                        </button>
+                      );
+                    })}
+                  </div>
+
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
@@ -275,7 +415,7 @@ export function StockSection({
                           menu.id,
                           qtyNum,
                           "restock",
-                          form.note || "Restock manual"
+                          form.note.trim() || "Restock manual"
                         )
                       }
                       className={`min-h-[40px] flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg text-xs font-bold transition whitespace-nowrap ${
@@ -293,14 +433,17 @@ export function StockSection({
                     <button
                       type="button"
                       disabled={savingId === menu.id || qtyNum <= 0}
-                      onClick={() =>
+                      onClick={() => {
+                        const composedNote = form.note.trim()
+                          ? `${form.reduceReason} — ${form.note.trim()}`
+                          : form.reduceReason;
                         handleAdjust(
                           menu.id,
                           -qtyNum,
                           "adjustment",
-                          form.note || "Pengurangan / rusak"
-                        )
-                      }
+                          composedNote
+                        );
+                      }}
                       className="min-h-[40px] flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-white hover:bg-red-50 hover:text-red-800 hover:border-red-300 border border-slate-300 disabled:bg-slate-100 disabled:text-slate-500 disabled:border-slate-200 disabled:cursor-not-allowed text-slate-800 text-xs font-bold transition cursor-pointer whitespace-nowrap"
                     >
                       <Minus
@@ -554,6 +697,104 @@ export function StockSection({
           );
         }}
       />
+
+      {/* Modal: Set Stok Awal Hari Ini */}
+      {openingModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-4 overflow-y-auto"
+          onClick={() => {
+            if (!savingOpening) setOpeningModalOpen(false);
+          }}
+          role="presentation"
+        >
+          <form
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby={openingModalTitleId}
+            onSubmit={handleSaveOpeningStock}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg max-h-[88vh] flex flex-col bg-white rounded-xl shadow-2xl overflow-hidden my-auto"
+          >
+            <div className="px-5 py-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-slate-900 font-bold text-sm">
+                <CalendarCheck className="w-4 h-4 text-blue-700 shrink-0" aria-hidden="true" />
+                <h2 id={openingModalTitleId}>Set Stok Awal Hari Ini</h2>
+              </div>
+              <button
+                type="button"
+                disabled={savingOpening}
+                onClick={() => setOpeningModalOpen(false)}
+                aria-label="Tutup dialog stok awal"
+                className="p-1.5 rounded-lg text-slate-600 hover:bg-slate-200 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-3">
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Masukkan jumlah stok awal yang tersedia pagi ini. Angka ini akan
+                menjadi dasar perhitungan progress bar sisa stok sepanjang hari.
+              </p>
+
+              <div className="divide-y divide-slate-200 border border-slate-200 rounded-lg overflow-hidden">
+                {stockMenus.map((m) => (
+                  <div
+                    key={m.id}
+                    className="px-3.5 py-2.5 flex items-center justify-between gap-3 bg-white"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold text-slate-900 truncate">
+                        {m.name}
+                      </div>
+                      <div className="text-[11px] text-slate-500 font-mono">
+                        Saat ini: {m.stock} porsi
+                      </div>
+                    </div>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      aria-label={`Stok awal ${m.name}`}
+                      value={openingValues[m.id] ?? "0"}
+                      onChange={(e) => {
+                        const digits = e.target.value.replace(/\D/g, "").slice(0, 5);
+                        const cleaned = digits.replace(/^0+(?=\d)/, "");
+                        setOpeningValues((prev) => ({
+                          ...prev,
+                          [m.id]: cleaned,
+                        }));
+                      }}
+                      className="w-24 min-h-[38px] rounded-lg border border-slate-300 px-3 py-1.5 text-right font-mono font-bold text-sm text-slate-900 tabular-nums"
+                    />
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex justify-end gap-2.5">
+              <button
+                type="button"
+                disabled={savingOpening}
+                onClick={() => setOpeningModalOpen(false)}
+                className="min-h-[40px] px-4 py-2 rounded-lg border border-slate-300 bg-white text-slate-800 text-xs font-semibold hover:bg-slate-100 cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={savingOpening}
+                className={`min-h-[40px] px-4 py-2 rounded-lg text-xs font-bold transition ${
+                  savingOpening
+                    ? "bg-slate-200 text-slate-600 cursor-not-allowed"
+                    : "bg-blue-700 hover:bg-blue-800 text-white cursor-pointer"
+                }`}
+              >
+                {savingOpening ? "Menyimpan..." : "Simpan Stok Awal"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

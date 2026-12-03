@@ -13,6 +13,7 @@ import type {
   OrderStatus,
   SalesReport,
   SessionUser,
+  SetOpeningStockItem,
   Shift,
   ShiftAdjustment,
   ShiftCashMovement,
@@ -60,6 +61,10 @@ export interface DatabaseAdapter {
   // Stock
   adjustStock(input: AdjustStockInput, actor: SessionUser): Promise<Menu>;
   adjustStockBatch(inputs: AdjustStockInput[], actor: SessionUser): Promise<Menu[]>;
+  setDailyOpeningStock(
+    items: SetOpeningStockItem[],
+    actor: SessionUser
+  ): Promise<Menu[]>;
   listStockLogs(limit?: number): Promise<StockLog[]>;
 
   // Orders

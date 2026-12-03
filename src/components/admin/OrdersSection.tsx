@@ -18,6 +18,13 @@ import { ReceiptModal } from "../ReceiptModal";
 
 const PAGE_SIZE_OPTIONS = [10, 20, 50] as const;
 
+const CANCEL_REASON_PRESETS = [
+  "Salah input",
+  "Pelanggan batal",
+  "Stok habis",
+  "Lainnya",
+] as const;
+
 interface OrdersSectionProps {
   initialOrders: Order[];
   settings: StoreSettings;
@@ -37,6 +44,7 @@ export function OrdersSection({
   const [statusFilter, setStatusFilter] = useState<
     "all" | "completed" | "cancelled"
   >("all");
+  const [sourceFilter, setSourceFilter] = useState<string>("all");
   const [paymentFilter, setPaymentFilter] = useState<string>("all");
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(false);
@@ -45,6 +53,9 @@ export function OrdersSection({
 
   const [receiptOrder, setReceiptOrder] = useState<Order | null>(null);
   const [cancelTarget, setCancelTarget] = useState<Order | null>(null);
+  const [cancelPreset, setCancelPreset] = useState<string>(
+    CANCEL_REASON_PRESETS[0]
+  );
   const [cancelReason, setCancelReason] = useState("");
   const [cancelling, setCancelling] = useState(false);
 
@@ -108,13 +119,25 @@ export function OrdersSection({
   async function confirmCancel(e: React.FormEvent) {
     e.preventDefault();
     if (!cancelTarget) return;
+    const detail = cancelReason.trim();
+    if (cancelPreset === "Lainnya" && !detail) {
+      onNotify("error", "Tuliskan alasan pembatalan");
+      return;
+    }
+    const finalReason =
+      cancelPreset === "Lainnya"
+        ? detail
+        : detail
+        ? `${cancelPreset} — ${detail}`
+        : cancelPreset;
+
     setCancelling(true);
     try {
       const res = await fetch(`/api/orders/${cancelTarget.id}/cancel`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          reason: cancelReason.trim() || "Dibatalkan oleh Admin",
+          reason: finalReason || "Dibatalkan oleh Admin",
         }),
       });
       const data = await res.json();
@@ -141,9 +164,14 @@ export function OrdersSection({
   const filteredOrders = useMemo(() => {
     const q = search.trim().toLowerCase();
     return orders.filter((o) => {
-      if (paymentFilter.startsWith("ch:")) {
-        if (o.channel !== paymentFilter.slice(3)) return false;
-      } else if (paymentFilter !== "all" && o.paymentMethod !== paymentFilter) {
+      if (sourceFilter === "direct") {
+        if (o.channel !== "direct") return false;
+      } else if (sourceFilter === "ojol") {
+        if (o.channel === "direct") return false;
+      } else if (sourceFilter !== "all" && o.channel !== sourceFilter) {
+        return false;
+      }
+      if (paymentFilter !== "all" && o.paymentMethod !== paymentFilter) {
         return false;
       }
       if (
@@ -157,7 +185,7 @@ export function OrdersSection({
       }
       return true;
     });
-  }, [orders, paymentFilter, search]);
+  }, [orders, sourceFilter, paymentFilter, search]);
 
   const totalPages = Math.max(1, Math.ceil(filteredOrders.length / pageSize));
   const safePage = Math.min(currentPage, totalPages);
@@ -202,6 +230,48 @@ export function OrdersSection({
                 isInvalidDateRange ? "border-red-600 text-red-900" : "border-slate-300"
               }`}
             />
+            <label htmlFor="orders-source-filter" className="sr-only">
+              Filter sumber pesanan
+            </label>
+            <select
+              id="orders-source-filter"
+              value={sourceFilter}
+              onChange={(e) => {
+                setSourceFilter(e.target.value);
+                setCurrentPage(1);
+              }}
+              className="min-h-[38px] rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-900 bg-white"
+            >
+              <option value="all">Semua Sumber</option>
+              <option value="direct">Langsung (Warung)</option>
+              {(settings.platforms ?? []).length > 0 && (
+                <>
+                  <option value="ojol">Semua Ojol</option>
+                  {(settings.platforms ?? []).map((p) => (
+                    <option key={p.slug} value={p.slug}>
+                      {p.name}
+                    </option>
+                  ))}
+                </>
+              )}
+            </select>
+            <label htmlFor="orders-payment-filter" className="sr-only">
+              Filter metode pembayaran
+            </label>
+            <select
+              id="orders-payment-filter"
+              value={paymentFilter}
+              onChange={(e) => {
+                setPaymentFilter(e.target.value);
+                setCurrentPage(1);
+              }}
+              className="min-h-[38px] rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-900 bg-white"
+            >
+              <option value="all">Semua Metode</option>
+              <option value="cash">Tunai</option>
+              <option value="qris">QRIS</option>
+              <option value="platform">Platform Ojol</option>
+            </select>
             <label htmlFor="orders-status-filter" className="sr-only">
               Filter status pesanan
             </label>
@@ -218,32 +288,6 @@ export function OrdersSection({
               <option value="all">Semua Status</option>
               <option value="completed">Selesai</option>
               <option value="cancelled">Dibatalkan</option>
-            </select>
-            <label htmlFor="orders-payment-filter" className="sr-only">
-              Filter metode pembayaran
-            </label>
-            <select
-              id="orders-payment-filter"
-              value={paymentFilter}
-              onChange={(e) => {
-                setPaymentFilter(e.target.value);
-                setCurrentPage(1);
-              }}
-              className="min-h-[38px] rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-900 bg-white"
-            >
-              <option value="all">Semua Pembayaran</option>
-              <option value="cash">Tunai</option>
-              <option value="qris">QRIS</option>
-              {(settings.platforms ?? []).length > 0 && (
-                <>
-                  <option value="platform">Semua Ojol</option>
-                  {(settings.platforms ?? []).map((p) => (
-                    <option key={p.slug} value={`ch:${p.slug}`}>
-                      {p.name}
-                    </option>
-                  ))}
-                </>
-              )}
             </select>
             <button
               type="button"
@@ -441,6 +485,7 @@ export function OrdersSection({
                         type="button"
                         onClick={() => {
                           setCancelTarget(order);
+                          setCancelPreset(CANCEL_REASON_PRESETS[0]);
                           setCancelReason("");
                         }}
                         className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-red-300 bg-red-50 hover:bg-red-700 text-red-800 hover:text-white text-xs font-semibold transition cursor-pointer whitespace-nowrap"
@@ -552,23 +597,53 @@ export function OrdersSection({
                 .
               </p>
 
-              <div>
-                <label
-                  htmlFor="cancel-order-reason"
-                  className="block text-xs font-semibold text-slate-800 mb-1.5"
-                >
+              <div className="space-y-2.5">
+                <div className="block text-xs font-semibold text-slate-800">
                   Alasan Pembatalan
-                </label>
-                <input
-                  id="cancel-order-reason"
-                  type="text"
-                  required
-                  autoFocus
-                  value={cancelReason}
-                  onChange={(e) => setCancelReason(e.target.value)}
-                  placeholder="Contoh: Salah input menu / pelanggan batal"
-                  className="w-full min-h-[42px] rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-500 focus:border-red-600"
-                />
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {CANCEL_REASON_PRESETS.map((preset) => {
+                    const active = cancelPreset === preset;
+                    return (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setCancelPreset(preset)}
+                        className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold border transition cursor-pointer ${
+                          active
+                            ? "bg-red-700 border-red-700 text-white"
+                            : "bg-white border-slate-300 text-slate-800 hover:bg-slate-50"
+                        }`}
+                      >
+                        {preset}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div>
+                  <label
+                    htmlFor="cancel-order-reason"
+                    className="block text-xs font-semibold text-slate-700 mb-1"
+                  >
+                    {cancelPreset === "Lainnya"
+                      ? "Keterangan Alasan (Wajib)"
+                      : "Catatan Tambahan (Opsional)"}
+                  </label>
+                  <input
+                    id="cancel-order-reason"
+                    type="text"
+                    maxLength={100}
+                    required={cancelPreset === "Lainnya"}
+                    value={cancelReason}
+                    onChange={(e) => setCancelReason(e.target.value)}
+                    placeholder={
+                      cancelPreset === "Lainnya"
+                        ? "Tuliskan alasan pembatalan..."
+                        : "Contoh: Salah ketik jumlah porsi"
+                    }
+                    className="w-full min-h-[42px] rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-500 focus:border-red-600"
+                  />
+                </div>
               </div>
             </div>
 

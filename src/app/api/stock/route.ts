@@ -7,6 +7,7 @@ import {
   clampLimit,
   parseJsonBody,
   validateAdjustStockInput,
+  validateSetOpeningStockItems,
 } from "@/lib/validation";
 
 export async function GET(request: Request) {
@@ -35,6 +36,12 @@ export async function POST(request: Request) {
     const body = await parseJsonBody(request);
 
     const db = getDb();
+    if (body.action === "set_opening") {
+      const items = validateSetOpeningStockItems(body.items);
+      const updated = await db.setDailyOpeningStock(items, admin);
+      return NextResponse.json({ menus: updated });
+    }
+
     if ("items" in body && Array.isArray(body.items)) {
       if (body.items.length === 0 || body.items.length > 200) {
         throw new AppError("Jumlah item stok tidak valid", 400);

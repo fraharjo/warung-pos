@@ -80,6 +80,43 @@ export function toWIBDateKey(isoString: string): string {
   }).format(new Date(isoString));
 }
 
+export function getMonthStartWIB(): string {
+  const today = getTodayWIB();
+  return `${today.slice(0, 7)}-01`;
+}
+
+export function toWIBHour(isoString: string): number {
+  const hourStr = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Jakarta",
+    hour: "2-digit",
+    hour12: false,
+  }).format(new Date(isoString));
+  const parsed = Number(hourStr);
+  return Number.isFinite(parsed) ? parsed % 24 : 0;
+}
+
+export function getPreviousPeriodRange(
+  dateFrom: string,
+  dateTo: string
+): { prevFrom: string; prevTo: string } {
+  const startMs = new Date(`${dateFrom}T12:00:00+07:00`).getTime();
+  const endMs = new Date(`${dateTo}T12:00:00+07:00`).getTime();
+  const dayMs = 24 * 60 * 60 * 1000;
+  const spanDays = Math.max(1, Math.round((endMs - startMs) / dayMs) + 1);
+  const prevToDate = new Date(startMs - dayMs);
+  const prevFromDate = new Date(startMs - spanDays * dayMs);
+  const fmt = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Jakarta",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
+  return {
+    prevFrom: fmt.format(prevFromDate),
+    prevTo: fmt.format(prevToDate),
+  };
+}
+
 export const CATEGORY_LABELS: Record<string, string> = {
   makanan: "Makanan",
   nasi: "Nasi",

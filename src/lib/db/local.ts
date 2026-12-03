@@ -2,9 +2,17 @@ import fs from "fs/promises";
 import path from "path";
 import { hashPassword } from "../auth";
 import { AppError } from "../errors";
-import { getWIBDateRange, slugifyCategory, toWIBDateKey } from "../format";
+import {
+  getPreviousPeriodRange,
+  getTodayWIB,
+  getWIBDateRange,
+  slugifyCategory,
+  toWIBDateKey,
+  toWIBHour,
+} from "../format";
 import type {
   AdjustStockInput,
+  BusiestHourSummary,
   CategoryItem,
   CloseShiftInput,
   CreateCashMovementInput,
@@ -20,6 +28,7 @@ import type {
   OrderStatus,
   SalesReport,
   SessionUser,
+  SetOpeningStockItem,
   Shift,
   ShiftAdjustment,
   ShiftCashMovement,
@@ -167,7 +176,7 @@ function buildInitialData(): LocalStoreData {
 }
 
 export class LocalJsonDatabase implements DatabaseAdapter {
-  readonly adapterVersion = 13;
+  readonly adapterVersion = 14;
   private writeQueue: Promise<unknown> = Promise.resolve();
   private rateLimits = new Map<string, { count: number; resetAt: number }>();
 
@@ -591,6 +600,57 @@ export class LocalJsonDatabase implements DatabaseAdapter {
     });
   }
 
+  async setDailyOpeningStock(
+    items: SetOpeningStockItem[],
+    actor: SessionUser
+  ): Promise<Menu[]> {
+    return this.withLock((data) => {
+      if (!items.length) {
+        throw new AppError("Daftar stok awal kosong", 400);
+      }
+      for (const item of items) {
+        const menu = data.menus.find((m) => m.id === item.menuId);
+        if (!menu) throw new AppError("Menu tidak ditemukan", 404);
+        if (!menu.trackStock) {
+          throw new AppError(
+            `Menu "${menu.name}" tidak menggunakan pelacakan stok`,
+            400
+          );
+        }
+      }
+
+      const now = new Date().toISOString();
+      const todayKey = getTodayWIB();
+      const updated: Menu[] = [];
+
+      for (const item of items) {
+        const menu = data.menus.find((m) => m.id === item.menuId)!;
+        const target = Math.max(0, Math.trunc(item.openingStock));
+        const delta = target - menu.stock;
+        menu.stock = target;
+        menu.dailyOpeningStock = target;
+        menu.dailyOpeningDate = todayKey;
+
+        if (delta !== 0) {
+          data.stockLogs.push({
+            id: ++data.counters.stockLogs,
+            menuId: menu.id,
+            menuName: menu.name,
+            changeAmount: delta,
+            stockAfter: menu.stock,
+            reason: delta > 0 ? "restock" : "adjustment",
+            note: "Set stok awal hari ini",
+            createdByName: actor.name,
+            createdAt: now,
+          });
+        }
+        updated.push({ ...menu });
+      }
+
+      return updated;
+    });
+  }
+
   async listStockLogs(limit = 50): Promise<StockLog[]> {
     const data = await this.readData();
     return [...data.stockLogs]
@@ -941,6 +1001,62 @@ export class LocalJsonDatabase implements DatabaseAdapter {
       (sum, c) => sum + c.commission,
       0
     );
+    const netRevenue = totalRevenue - totalCommission;
+    const averageOrderValue =
+      completed.length > 0 ? Math.round(totalRevenue / completed.length) : 0;
+
+    // Busiest hour in WIB
+    const hourBuckets = new Map<number, { orders: number; revenue: number }>();
+    for (const order of completed) {
+      const h = toWIBHour(order.createdAt);
+      const cur = hourBuckets.get(h) ?? { orders: 0, revenue: 0 };
+      cur.orders += 1;
+      cur.revenue += order.totalAmount;
+      hourBuckets.set(h, cur);
+    }
+    let busiestHour: BusiestHourSummary | null = null;
+    for (const [hour, stats] of hourBuckets.entries()) {
+      if (
+        !busiestHour ||
+        stats.orders > busiestHour.orders ||
+        (stats.orders === busiestHour.orders && stats.revenue > busiestHour.revenue)
+      ) {
+        const startLabel = `${String(hour).padStart(2, "0")}:00`;
+        const endLabel = `${String((hour + 1) % 24).padStart(2, "0")}:00`;
+        busiestHour = {
+          hour,
+          label: `${startLabel}–${endLabel}`,
+          orders: stats.orders,
+          revenue: stats.revenue,
+        };
+      }
+    }
+
+    // Previous period comparison (same length immediately before dateFrom..dateTo)
+    const { prevFrom, prevTo } = getPreviousPeriodRange(dateFrom, dateTo);
+    const prevRange = getWIBDateRange(prevFrom, prevTo);
+    const prevStartMs = new Date(prevRange.startIso).getTime();
+    const prevEndMs = new Date(prevRange.endIso).getTime();
+    const prevCompleted = data.orders.filter((o) => {
+      if (o.status !== "completed") return false;
+      const t = new Date(o.createdAt).getTime();
+      return t >= prevStartMs && t <= prevEndMs;
+    });
+    const prevTotalRevenue = prevCompleted.reduce((s, o) => s + o.totalAmount, 0);
+    const prevTotalOrders = prevCompleted.length;
+    const prevCommission = buildChannelBreakdown(prevCompleted).reduce(
+      (s, c) => s + c.commission,
+      0
+    );
+    const prevNetRevenue = prevTotalRevenue - prevCommission;
+    const revenueChangePct =
+      prevTotalRevenue > 0
+        ? Math.round(((totalRevenue - prevTotalRevenue) / prevTotalRevenue) * 1000) / 10
+        : null;
+    const ordersChangePct =
+      prevTotalOrders > 0
+        ? Math.round(((completed.length - prevTotalOrders) / prevTotalOrders) * 1000) / 10
+        : null;
 
     return {
       dateFrom,
@@ -948,6 +1064,17 @@ export class LocalJsonDatabase implements DatabaseAdapter {
       totalRevenue,
       totalOrders: completed.length,
       cancelledOrders,
+      averageOrderValue,
+      busiestHour,
+      previousPeriod: {
+        dateFrom: prevFrom,
+        dateTo: prevTo,
+        totalRevenue: prevTotalRevenue,
+        totalOrders: prevTotalOrders,
+        netRevenue: prevNetRevenue,
+        revenueChangePct,
+        ordersChangePct,
+      },
       cashRevenue,
       qrisRevenue,
       cashOrders,
@@ -955,7 +1082,7 @@ export class LocalJsonDatabase implements DatabaseAdapter {
       platformRevenue,
       platformOrders,
       totalCommission,
-      netRevenue: totalRevenue - totalCommission,
+      netRevenue,
       channelBreakdown,
       menuSales,
       dailyBreakdown,

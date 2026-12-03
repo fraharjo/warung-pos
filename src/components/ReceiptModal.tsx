@@ -21,7 +21,8 @@ function escapeHtml(value: string): string {
 function printThermalReceipt(
   order: Order,
   settings: StoreSettings,
-  paperWidth: PaperWidth
+  paperWidth: PaperWidth,
+  isCopy: boolean
 ) {
   const fontSizePx = paperWidth === 58 ? 11 : 12;
   const padX = paperWidth === 58 ? "2.5mm" : "4mm";
@@ -102,6 +103,14 @@ function printThermalReceipt(
     text-align: center;
     font-weight: 700;
   }
+  .copy-badge {
+    margin-top: 4px;
+    padding: 2px 4px;
+    border: 1px dashed #000000;
+    text-align: center;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+  }
   .notes { font-size: ${paperWidth === 58 ? 10 : 11}px; word-break: break-word; }
   .footer { margin-top: 6px; text-align: center; font-size: ${paperWidth === 58 ? 10 : 11}px; }
 </style>
@@ -112,6 +121,7 @@ function printThermalReceipt(
       <div class="store-name">${escapeHtml(settings.storeName)}</div>
       ${settings.storeAddress ? `<div class="muted">${escapeHtml(settings.storeAddress)}</div>` : ""}
       ${settings.storePhone ? `<div class="muted">Telp: ${escapeHtml(settings.storePhone)}</div>` : ""}
+      ${isCopy ? `<div class="copy-badge">*** SALINAN ***</div>` : ""}
     </div>
 
     <div class="divider"></div>
@@ -234,8 +244,8 @@ export function ReceiptModal({
 
   const handlePrint = useCallback(() => {
     if (!order) return;
-    printThermalReceipt(order, settings, paperWidth);
-  }, [order, settings, paperWidth]);
+    printThermalReceipt(order, settings, paperWidth, !isNewOrder);
+  }, [order, settings, paperWidth, isNewOrder]);
 
   useEffect(() => {
     if (!order) return;
@@ -412,6 +422,11 @@ export function ReceiptModal({
               {settings.storePhone && (
                 <div className="text-[11px] text-slate-600">
                   Telp: {settings.storePhone}
+                </div>
+              )}
+              {!isNewOrder && (
+                <div className="mt-2 inline-block px-2.5 py-0.5 rounded border border-dashed border-slate-500 text-[11px] font-bold tracking-widest text-slate-800">
+                  *** SALINAN ***
                 </div>
               )}
             </div>

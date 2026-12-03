@@ -12,6 +12,7 @@ import type {
   OrderStatus,
   PaymentMethod,
   PlatformConfig,
+  SetOpeningStockItem,
   StoreSettings,
   UpdateMenuInput,
   UpdateUserInput,
@@ -372,6 +373,34 @@ export function validateAdjustStockInput(
     typeof raw.note === "string" ? raw.note.trim().slice(0, 200) : undefined;
 
   return { menuId, changeAmount, reason, note };
+}
+
+export function validateSetOpeningStockItems(
+  raw: unknown
+): SetOpeningStockItem[] {
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > 200) {
+    throw new AppError("Daftar stok awal hari ini tidak valid", 400);
+  }
+  const result: SetOpeningStockItem[] = [];
+  for (const item of raw) {
+    if (!isRecord(item)) {
+      throw new AppError("Format item stok awal tidak valid", 400);
+    }
+    const menuId = Number(item.menuId);
+    const openingStock = Number(item.openingStock);
+    if (!Number.isInteger(menuId) || menuId <= 0) {
+      throw new AppError("ID menu tidak valid", 400);
+    }
+    if (
+      !Number.isInteger(openingStock) ||
+      openingStock < 0 ||
+      openingStock > 100_000
+    ) {
+      throw new AppError("Stok awal harus bilangan bulat 0 sampai 100.000", 400);
+    }
+    result.push({ menuId, openingStock });
+  }
+  return result;
 }
 
 export function validateCreateUserInput(

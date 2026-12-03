@@ -3,17 +3,21 @@
 import { useEffect, useState } from "react";
 import {
   Banknote,
-  Bike,
   QrCode,
   Calendar,
   RefreshCw,
   AlertCircle,
+  Download,
+  TrendingUp,
+  TrendingDown,
+  Clock,
 } from "lucide-react";
 import {
   CATEGORY_LABELS,
   formatDateShortID,
   formatRupiah,
   getDaysAgoWIB,
+  getMonthStartWIB,
   getTodayWIB,
 } from "@/lib/format";
 import type { CategoryItem, SalesReport } from "@/lib/types";
@@ -100,8 +104,9 @@ export function ReportsSection({
   }
 
   const today = getTodayWIB();
+  const yesterday = getDaysAgoWIB(1);
+  const monthStart = getMonthStartWIB();
   const isInvalidDateRange = Boolean(dateFrom && dateTo && dateTo < dateFrom);
-  const stockMenus = report.menuSales.filter((m) => m.trackStock);
   const maxDailyRevenue = Math.max(
     1,
     ...report.dailyBreakdown.map((d) => d.revenue)
@@ -128,6 +133,125 @@ export function ReportsSection({
     report.dateFrom === report.dateTo
       ? formatDateShortID(report.dateFrom)
       : `${formatDateShortID(report.dateFrom)} – ${formatDateShortID(report.dateTo)}`;
+  const prevPeriodLabel =
+    report.previousPeriod.dateFrom === report.previousPeriod.dateTo
+      ? formatDateShortID(report.previousPeriod.dateFrom)
+      : `${formatDateShortID(report.previousPeriod.dateFrom)} – ${formatDateShortID(
+          report.previousPeriod.dateTo
+        )}`;
+
+  const directTotalRevenue = report.cashRevenue + report.qrisRevenue;
+  const cashPct =
+    directTotalRevenue > 0
+      ? Math.round((report.cashRevenue / directTotalRevenue) * 100)
+      : 0;
+  const qrisPct = directTotalRevenue > 0 ? 100 - cashPct : 0;
+
+  function escapeCsvCell(value: string | number): string {
+    const str = String(value);
+    if (/[",\n\r]/.test(str)) {
+      return `"${str.replace(/"/g, '""')}"`;
+    }
+    return str;
+  }
+
+  function handleExportCsv() {
+    const rows: Array<Array<string | number>> = [];
+    rows.push(["Laporan Penjualan", periodLabel]);
+    rows.push([]);
+    rows.push(["RINGKASAN"]);
+    rows.push(["Metrik", "Nilai"]);
+    rows.push(["Total Omzet Kotor", report.totalRevenue]);
+    rows.push(["Total Komisi Ojol", report.totalCommission]);
+    rows.push(["Omzet Bersih", report.netRevenue]);
+    rows.push(["Total Pesanan Selesai", report.totalOrders]);
+    rows.push(["Pesanan Dibatalkan", report.cancelledOrders]);
+    rows.push(["Rata-rata Nilai per Order", report.averageOrderValue]);
+    rows.push([
+      "Jam Tersibuk (WIB)",
+      report.busiestHour
+        ? `${report.busiestHour.label} (${report.busiestHour.orders} order)`
+        : "-",
+    ]);
+    rows.push(["Tunai (Rp)", report.cashRevenue]);
+    rows.push(["Tunai (Order)", report.cashOrders]);
+    rows.push(["QRIS (Rp)", report.qrisRevenue]);
+    rows.push(["QRIS (Order)", report.qrisOrders]);
+    rows.push([]);
+    rows.push(["PENJUALAN PER SUMBER"]);
+    rows.push(["Sumber", "Order", "Omzet Kotor", "Komisi", "Bersih"]);
+    for (const c of report.channelBreakdown) {
+      rows.push([c.channelName, c.orders, c.revenue, c.commission, c.net]);
+    }
+    rows.push([]);
+    rows.push(["REKAP PER MENU"]);
+    rows.push(["Menu", "Kategori", "Terjual", "Sisa Stok", "Total Penjualan"]);
+    for (const m of report.menuSales) {
+      rows.push([
+        m.menuName,
+        getCategoryLabel(m.category),
+        m.quantitySold,
+        m.trackStock ? m.currentStock : "-",
+        m.totalRevenue,
+      ]);
+    }
+    if (report.dailyBreakdown.length > 0) {
+      rows.push([]);
+      rows.push(["TREN HARIAN"]);
+      rows.push(["Tanggal", "Transaksi", "Omzet"]);
+      for (const d of report.dailyBreakdown) {
+        rows.push([d.date, d.orders, d.revenue]);
+      }
+    }
+
+    const csv =
+      "\uFEFF" +
+      rows.map((r) => r.map(escapeCsvCell).join(",")).join("\r\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `laporan-penjualan-${report.dateFrom}_${report.dateTo}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    onNotify?.("success", "Laporan CSV berhasil diunduh");
+  }
+
+  function renderDeltaBadge(pct: number | null, prevValueText: string) {
+    if (pct === null) {
+      return (
+        <span className="inline-flex items-center text-[11px] font-medium text-slate-500">
+          Periode lalu ({prevPeriodLabel}): {prevValueText}
+        </span>
+      );
+    }
+    const isUp = pct > 0;
+    const isFlat = pct === 0;
+    const formatted = `${isUp ? "+" : ""}${pct.toFixed(1).replace(".", ",")}%`;
+    return (
+      <span
+        title={`Periode sebelumnya (${prevPeriodLabel}): ${prevValueText}`}
+        className={`inline-flex items-center gap-1 text-[11px] font-bold px-1.5 py-0.5 rounded-md tabular-nums ${
+          isFlat
+            ? "bg-slate-100 text-slate-700"
+            : isUp
+            ? "bg-emerald-50 text-emerald-800"
+            : "bg-red-50 text-red-700"
+        }`}
+      >
+        {!isFlat &&
+          (isUp ? (
+            <TrendingUp className="w-3 h-3 shrink-0" aria-hidden="true" />
+          ) : (
+            <TrendingDown className="w-3 h-3 shrink-0" aria-hidden="true" />
+          ))}
+        <span>{formatted}</span>
+        <span className="font-normal text-slate-600">vs lalu</span>
+      </span>
+    );
+  }
 
   return (
     <div className="space-y-5">
@@ -138,7 +262,7 @@ export function ReportsSection({
             <button
               type="button"
               onClick={() => fetchReport(today, today)}
-              className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+              className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
                 dateFrom === today && dateTo === today
                   ? "bg-blue-700 text-white"
                   : "bg-slate-100 text-slate-800 hover:bg-slate-200"
@@ -148,25 +272,47 @@ export function ReportsSection({
             </button>
             <button
               type="button"
+              onClick={() => fetchReport(yesterday, yesterday)}
+              className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+                dateFrom === yesterday && dateTo === yesterday
+                  ? "bg-blue-700 text-white"
+                  : "bg-slate-100 text-slate-800 hover:bg-slate-200"
+              }`}
+            >
+              Kemarin
+            </button>
+            <button
+              type="button"
               onClick={() => fetchReport(getDaysAgoWIB(6), today)}
-              className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+              className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
                 dateFrom === getDaysAgoWIB(6) && dateTo === today
                   ? "bg-blue-700 text-white"
                   : "bg-slate-100 text-slate-800 hover:bg-slate-200"
               }`}
             >
-              7 Hari Terakhir
+              7 Hari
+            </button>
+            <button
+              type="button"
+              onClick={() => fetchReport(monthStart, today)}
+              className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+                dateFrom === monthStart && dateTo === today && monthStart !== today
+                  ? "bg-blue-700 text-white"
+                  : "bg-slate-100 text-slate-800 hover:bg-slate-200"
+              }`}
+            >
+              Bulan Ini
             </button>
             <button
               type="button"
               onClick={() => fetchReport(getDaysAgoWIB(29), today)}
-              className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+              className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
                 dateFrom === getDaysAgoWIB(29) && dateTo === today
                   ? "bg-blue-700 text-white"
                   : "bg-slate-100 text-slate-800 hover:bg-slate-200"
               }`}
             >
-              30 Hari Terakhir
+              30 Hari
             </button>
           </div>
 
@@ -213,6 +359,14 @@ export function ReportsSection({
               />
               <span>Terapkan</span>
             </button>
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 text-xs font-semibold transition cursor-pointer whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Ekspor CSV</span>
+            </button>
           </div>
         </div>
 
@@ -236,9 +390,14 @@ export function ReportsSection({
           <div className="text-2xl font-extrabold font-mono text-slate-900 mt-2 tabular-nums">
             {formatRupiah(report.totalRevenue)}
           </div>
-          <div className="text-xs text-slate-600 mt-1.5">{periodLabel}</div>
+          <div className="mt-2">
+            {renderDeltaBadge(
+              report.previousPeriod.revenueChangePct,
+              formatRupiah(report.previousPeriod.totalRevenue)
+            )}
+          </div>
           {report.totalCommission > 0 && (
-            <div className="mt-2 pt-2 border-t border-slate-100 flex items-center justify-between gap-2 text-xs">
+            <div className="mt-2.5 pt-2 border-t border-slate-100 flex items-center justify-between gap-2 text-xs">
               <span className="font-semibold text-slate-600">
                 Bersih (setelah komisi)
               </span>
@@ -256,20 +415,61 @@ export function ReportsSection({
           <div className="text-2xl font-extrabold font-mono text-slate-900 mt-2 tabular-nums">
             {report.totalOrders} selesai
           </div>
-          <div className="text-xs text-slate-600 mt-1.5">
-            {report.cancelledOrders > 0 ? (
-              <span className="text-red-700 font-semibold">
-                {report.cancelledOrders} dibatalkan
-              </span>
-            ) : (
-              "Tidak ada pembatalan"
+          <div className="mt-2">
+            {renderDeltaBadge(
+              report.previousPeriod.ordersChangePct,
+              `${report.previousPeriod.totalOrders} order`
             )}
           </div>
+          <div className="mt-2.5 pt-2 border-t border-slate-100 flex items-center justify-between gap-2 text-xs">
+            <span className="font-semibold text-slate-600">Rata-rata / order</span>
+            <span className="font-mono font-bold text-slate-900 tabular-nums">
+              {formatRupiah(report.averageOrderValue)}
+            </span>
+          </div>
+          {report.cancelledOrders > 0 && (
+            <div className="text-[11px] text-red-700 font-semibold mt-1">
+              {report.cancelledOrders} dibatalkan
+            </div>
+          )}
         </div>
 
         <div className="bg-white rounded-xl border border-slate-200 p-5">
           <div className="text-xs font-semibold text-slate-600">
-            Tunai vs QRIS
+            Jam Tersibuk (WIB)
+          </div>
+          {report.busiestHour ? (
+            <>
+              <div className="mt-2 flex items-center gap-2">
+                <Clock className="w-5 h-5 text-blue-700 shrink-0" aria-hidden="true" />
+                <span className="text-2xl font-extrabold font-mono text-slate-900 tabular-nums">
+                  {report.busiestHour.label}
+                </span>
+              </div>
+              <div className="text-xs text-slate-600 mt-2 tabular-nums">
+                <strong className="font-mono text-slate-900">
+                  {report.busiestHour.orders} order
+                </strong>{" "}
+                •{" "}
+                <span className="font-mono font-semibold text-blue-700">
+                  {formatRupiah(report.busiestHour.revenue)}
+                </span>
+              </div>
+              <div className="text-[11px] text-slate-500 mt-1">{periodLabel}</div>
+            </>
+          ) : (
+            <div className="mt-3 text-xs text-slate-500">
+              Belum ada transaksi pada periode {periodLabel}.
+            </div>
+          )}
+        </div>
+
+        <div className="bg-white rounded-xl border border-slate-200 p-5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-600">
+              Tunai vs QRIS
+            </span>
+            <span className="text-[11px] text-slate-500">Order langsung</span>
           </div>
           <div className="mt-2.5 space-y-2 text-sm">
             <div className="flex items-center justify-between gap-2">
@@ -290,53 +490,28 @@ export function ReportsSection({
                 {formatRupiah(report.qrisRevenue)}
               </span>
             </div>
-            {report.platformOrders > 0 && (
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 text-slate-700 text-xs font-semibold">
-                  <Bike className="w-3.5 h-3.5 text-amber-700" aria-hidden="true" />
-                  Ojol ({report.platformOrders})
-                </span>
-                <span className="font-mono font-bold text-slate-900 tabular-nums">
-                  {formatRupiah(report.platformRevenue)}
-                </span>
-              </div>
-            )}
           </div>
-        </div>
-
-        <div className="bg-white rounded-xl border border-slate-200 p-5">
-          <div className="text-xs font-semibold text-slate-600">
-            Sisa Stok Menu
-          </div>
-          <div className="mt-2.5 space-y-2">
-            {stockMenus.length === 0 ? (
-              <div className="text-xs text-slate-600">
-                Belum ada menu dengan lacak stok
-              </div>
-            ) : (
-              stockMenus.map((m) => (
+          {directTotalRevenue > 0 && (
+            <div className="mt-3 space-y-1">
+              <div
+                className="w-full h-2 rounded-full bg-slate-100 overflow-hidden flex"
+                aria-hidden="true"
+              >
                 <div
-                  key={m.menuId}
-                  className="flex items-center justify-between gap-2 text-sm"
-                >
-                  <span className="text-slate-800 text-xs font-semibold truncate">
-                    {m.menuName}
-                  </span>
-                  <span
-                    className={`inline-flex items-center font-mono font-bold tabular-nums text-xs px-2 py-0.5 rounded-md whitespace-nowrap ${
-                      m.currentStock === 0
-                        ? "bg-red-100 text-red-800"
-                        : m.currentStock <= 5
-                        ? "bg-amber-100 text-amber-900"
-                        : "bg-emerald-100 text-emerald-900"
-                    }`}
-                  >
-                    {m.currentStock} ptg
-                  </span>
-                </div>
-              ))
-            )}
-          </div>
+                  className="bg-emerald-600 h-full"
+                  style={{ width: `${cashPct}%` }}
+                />
+                <div
+                  className="bg-blue-600 h-full"
+                  style={{ width: `${qrisPct}%` }}
+                />
+              </div>
+              <div className="flex justify-between text-[11px] font-mono text-slate-600 tabular-nums">
+                <span>Tunai {cashPct}%</span>
+                <span>QRIS {qrisPct}%</span>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 

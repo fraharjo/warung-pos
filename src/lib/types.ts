@@ -140,6 +140,8 @@ export interface Menu {
   price: number;
   trackStock: boolean;
   stock: number;
+  dailyOpeningStock?: number;
+  dailyOpeningDate?: string;
   isActive: boolean;
   sortOrder: number;
   imageUrl?: string;
@@ -231,12 +233,32 @@ export interface DailySalesPoint {
   orders: number;
 }
 
+export interface BusiestHourSummary {
+  hour: number;
+  label: string;
+  orders: number;
+  revenue: number;
+}
+
+export interface PreviousPeriodComparison {
+  dateFrom: string;
+  dateTo: string;
+  totalRevenue: number;
+  totalOrders: number;
+  netRevenue: number;
+  revenueChangePct: number | null;
+  ordersChangePct: number | null;
+}
+
 export interface SalesReport {
   dateFrom: string;
   dateTo: string;
   totalRevenue: number;
   totalOrders: number;
   cancelledOrders: number;
+  averageOrderValue: number;
+  busiestHour: BusiestHourSummary | null;
+  previousPeriod: PreviousPeriodComparison;
   cashRevenue: number;
   qrisRevenue: number;
   cashOrders: number;
@@ -289,6 +311,11 @@ export interface AdjustStockInput {
   changeAmount: number;
   reason: "restock" | "adjustment";
   note?: string;
+}
+
+export interface SetOpeningStockItem {
+  menuId: number;
+  openingStock: number;
 }
 
 export interface CreateUserInput {

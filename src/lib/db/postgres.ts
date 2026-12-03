@@ -1,9 +1,17 @@
 import { Pool, type PoolClient } from "pg";
 import { hashPassword } from "../auth";
 import { AppError } from "../errors";
-import { getWIBDateRange, slugifyCategory, toWIBDateKey } from "../format";
+import {
+  getPreviousPeriodRange,
+  getTodayWIB,
+  getWIBDateRange,
+  slugifyCategory,
+  toWIBDateKey,
+  toWIBHour,
+} from "../format";
 import type {
   AdjustStockInput,
+  BusiestHourSummary,
   CashMovementType,
   CategoryItem,
   CloseShiftInput,
@@ -23,6 +31,7 @@ import type {
   PlatformConfig,
   SalesReport,
   SessionUser,
+  SetOpeningStockItem,
   Shift,
   ShiftAdjustment,
   ShiftCashMovement,
@@ -106,6 +115,8 @@ function mapMenuRow(row: Record<string, unknown>): Menu {
     price: Number(row.price),
     trackStock: Boolean(row.track_stock),
     stock: Number(row.stock),
+    dailyOpeningStock: Number(row.daily_opening_stock || 0),
+    dailyOpeningDate: row.daily_opening_date ? String(row.daily_opening_date) : "",
     isActive: Boolean(row.is_active),
     sortOrder: Number(row.sort_order),
     imageUrl: row.image_url ? String(row.image_url) : "",
@@ -124,7 +135,7 @@ function mapUserRow(row: Record<string, unknown>): User {
 }
 
 export class PostgresDatabase implements DatabaseAdapter {
-  readonly adapterVersion = 13;
+  readonly adapterVersion = 14;
   private pool: Pool;
   private initPromise: Promise<void> | null = null;
 
@@ -244,6 +255,8 @@ export class PostgresDatabase implements DatabaseAdapter {
         ALTER TABLE orders ADD COLUMN IF NOT EXISTS commission_pct REAL NOT NULL DEFAULT 0;
         ALTER TABLE orders ADD COLUMN IF NOT EXISTS shift_id INTEGER;
         ALTER TABLE menus ADD COLUMN IF NOT EXISTS image_url TEXT NOT NULL DEFAULT '';
+        ALTER TABLE menus ADD COLUMN IF NOT EXISTS daily_opening_stock INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE menus ADD COLUMN IF NOT EXISTS daily_opening_date TEXT NOT NULL DEFAULT '';
         ALTER TABLE users ADD COLUMN IF NOT EXISTS password_changed_at TIMESTAMPTZ;
 
         CREATE TABLE IF NOT EXISTS shifts (
@@ -826,6 +839,60 @@ export class PostgresDatabase implements DatabaseAdapter {
     });
   }
 
+  async setDailyOpeningStock(
+    items: SetOpeningStockItem[],
+    actor: SessionUser
+  ): Promise<Menu[]> {
+    if (!items.length) {
+      throw new AppError("Daftar stok awal kosong", 400);
+    }
+    const todayKey = getTodayWIB();
+    return this.withTx(async (client) => {
+      const updatedMenus: Menu[] = [];
+      for (const item of items) {
+        const res = await client.query(
+          "SELECT * FROM menus WHERE id = $1 FOR UPDATE",
+          [item.menuId]
+        );
+        if (res.rows.length === 0) {
+          throw new AppError("Menu tidak ditemukan", 404);
+        }
+        const menu = mapMenuRow(res.rows[0]);
+        if (!menu.trackStock) {
+          throw new AppError(
+            `Menu "${menu.name}" tidak menggunakan pelacakan stok`,
+            400
+          );
+        }
+        const target = Math.max(0, Math.trunc(item.openingStock));
+        const delta = target - menu.stock;
+        const updated = await client.query(
+          `UPDATE menus
+           SET stock = $1, daily_opening_stock = $2, daily_opening_date = $3
+           WHERE id = $4 RETURNING *`,
+          [target, target, todayKey, menu.id]
+        );
+        if (delta !== 0) {
+          await client.query(
+            `INSERT INTO stock_logs (menu_id, menu_name, change_amount, stock_after, reason, note, created_by_name)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+            [
+              menu.id,
+              menu.name,
+              delta,
+              target,
+              delta > 0 ? "restock" : "adjustment",
+              "Set stok awal hari ini",
+              actor.name,
+            ]
+          );
+        }
+        updatedMenus.push(mapMenuRow(updated.rows[0]));
+      }
+      return updatedMenus;
+    });
+  }
+
   async listStockLogs(limit = 50): Promise<StockLog[]> {
     await this.ensureInitialized();
     const res = await this.pool.query(
@@ -1210,8 +1277,10 @@ export class PostgresDatabase implements DatabaseAdapter {
 
   async getSalesReport(dateFrom: string, dateTo: string): Promise<SalesReport> {
     await this.ensureInitialized();
-    const [orders, menus, categories] = await Promise.all([
+    const { prevFrom, prevTo } = getPreviousPeriodRange(dateFrom, dateTo);
+    const [orders, prevOrders, menus, categories] = await Promise.all([
       this.listOrders({ dateFrom, dateTo }),
+      this.listOrders({ dateFrom: prevFrom, dateTo: prevTo, status: "completed" }),
       this.listMenus(true),
       this.listCategories(),
     ]);
@@ -1301,6 +1370,52 @@ export class PostgresDatabase implements DatabaseAdapter {
       (sum, c) => sum + c.commission,
       0
     );
+    const netRevenue = totalRevenue - totalCommission;
+    const averageOrderValue =
+      completed.length > 0 ? Math.round(totalRevenue / completed.length) : 0;
+
+    // Busiest hour in WIB
+    const hourBuckets = new Map<number, { orders: number; revenue: number }>();
+    for (const order of completed) {
+      const h = toWIBHour(order.createdAt);
+      const cur = hourBuckets.get(h) ?? { orders: 0, revenue: 0 };
+      cur.orders += 1;
+      cur.revenue += order.totalAmount;
+      hourBuckets.set(h, cur);
+    }
+    let busiestHour: BusiestHourSummary | null = null;
+    for (const [hour, stats] of hourBuckets.entries()) {
+      if (
+        !busiestHour ||
+        stats.orders > busiestHour.orders ||
+        (stats.orders === busiestHour.orders && stats.revenue > busiestHour.revenue)
+      ) {
+        const startLabel = `${String(hour).padStart(2, "0")}:00`;
+        const endLabel = `${String((hour + 1) % 24).padStart(2, "0")}:00`;
+        busiestHour = {
+          hour,
+          label: `${startLabel}–${endLabel}`,
+          orders: stats.orders,
+          revenue: stats.revenue,
+        };
+      }
+    }
+
+    const prevTotalRevenue = prevOrders.reduce((s, o) => s + o.totalAmount, 0);
+    const prevTotalOrders = prevOrders.length;
+    const prevCommission = buildChannelBreakdown(prevOrders).reduce(
+      (s, c) => s + c.commission,
+      0
+    );
+    const prevNetRevenue = prevTotalRevenue - prevCommission;
+    const revenueChangePct =
+      prevTotalRevenue > 0
+        ? Math.round(((totalRevenue - prevTotalRevenue) / prevTotalRevenue) * 1000) / 10
+        : null;
+    const ordersChangePct =
+      prevTotalOrders > 0
+        ? Math.round(((completed.length - prevTotalOrders) / prevTotalOrders) * 1000) / 10
+        : null;
 
     return {
       dateFrom,
@@ -1308,6 +1423,17 @@ export class PostgresDatabase implements DatabaseAdapter {
       totalRevenue,
       totalOrders: completed.length,
       cancelledOrders,
+      averageOrderValue,
+      busiestHour,
+      previousPeriod: {
+        dateFrom: prevFrom,
+        dateTo: prevTo,
+        totalRevenue: prevTotalRevenue,
+        totalOrders: prevTotalOrders,
+        netRevenue: prevNetRevenue,
+        revenueChangePct,
+        ordersChangePct,
+      },
       cashRevenue,
       qrisRevenue,
       cashOrders,
@@ -1315,7 +1441,7 @@ export class PostgresDatabase implements DatabaseAdapter {
       platformRevenue,
       platformOrders,
       totalCommission,
-      netRevenue: totalRevenue - totalCommission,
+      netRevenue,
       channelBreakdown,
       menuSales,
       dailyBreakdown,
