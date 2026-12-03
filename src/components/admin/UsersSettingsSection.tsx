@@ -10,7 +10,9 @@ import {
   ChevronDown,
   Upload,
   X,
+  QrCode,
 } from "lucide-react";
+import { resizeImageFileToDataUrl } from "@/lib/image-client";
 import type {
   PlatformConfig,
   StoreSettings,
@@ -100,6 +102,34 @@ export function UsersSettingsSection({
   // Settings saving
   const [savingSettings, setSavingSettings] = useState(false);
   const logoInputRef = useRef<HTMLInputElement | null>(null);
+  const qrisInputRef = useRef<HTMLInputElement | null>(null);
+
+  async function handleQrisFileChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      onNotify("error", "Pilih file gambar QRIS (PNG, JPG, atau WebP)");
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      onNotify("error", "Ukuran file gambar maksimal 5MB");
+      return;
+    }
+    try {
+      const dataUrl = await resizeImageFileToDataUrl(file, {
+        maxDim: 640,
+        mimeType: "image/jpeg",
+        quality: 0.85,
+      });
+      setSettings((prev) => ({ ...prev, qrisImage: dataUrl }));
+    } catch (err) {
+      onNotify(
+        "error",
+        err instanceof Error ? err.message : "Gagal memproses gambar QRIS"
+      );
+    }
+  }
 
   // Quick notes manager
   const [newQuickNote, setNewQuickNote] = useState("");
@@ -584,6 +614,61 @@ export function UsersSettingsSection({
               </div>
               <p className="text-xs text-slate-600 mt-1.5">
                 Format PNG, JPG, WebP, atau SVG. Klik <strong>Simpan Pengaturan</strong> setelah mengganti logo.
+              </p>
+            </div>
+
+            {/* Static QRIS Image Upload */}
+            <div className="pt-2 border-t border-slate-100">
+              <span className="block text-xs font-semibold text-slate-700 mb-2">
+                Gambar QRIS Toko (tampil di modal pembayaran QRIS kasir)
+              </span>
+              <div className="flex items-center gap-3.5">
+                {settings.qrisImage ? (
+                  <img
+                    src={settings.qrisImage}
+                    alt="QRIS Toko"
+                    className="w-16 h-16 rounded-lg object-cover border border-slate-200 bg-white shrink-0"
+                  />
+                ) : (
+                  <div className="w-16 h-16 rounded-lg border border-dashed border-slate-300 bg-slate-50 flex items-center justify-center text-slate-400 shrink-0">
+                    <QrCode className="w-6 h-6" aria-hidden="true" />
+                  </div>
+                )}
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    ref={qrisInputRef}
+                    id="setting-qris-image"
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    onChange={handleQrisFileChange}
+                    className="sr-only"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => qrisInputRef.current?.click()}
+                    className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-800 transition cursor-pointer whitespace-nowrap"
+                  >
+                    <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>
+                      {settings.qrisImage ? "Ganti QRIS" : "Upload QRIS"}
+                    </span>
+                  </button>
+                  {settings.qrisImage && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSettings((prev) => ({ ...prev, qrisImage: "" }))
+                      }
+                      className="min-h-[38px] inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-semibold text-red-800 transition cursor-pointer whitespace-nowrap"
+                    >
+                      <X className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Hapus</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+              <p className="text-xs text-slate-600 mt-1.5">
+                Opsional. Upload gambar QRIS statis warung agar bisa langsung discan pembeli saat kasir memilih QRIS.
               </p>
             </div>
 

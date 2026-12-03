@@ -32,6 +32,7 @@ function printThermalReceipt(
       (item) => `
       <div class="item">
         <div class="item-name">${escapeHtml(item.menuName)}</div>
+        ${item.notes ? `<div class="sub">  * ${escapeHtml(item.notes)}</div>` : ""}
         <div class="row sub">
           <span>${item.quantity} x ${escapeHtml(formatRupiah(item.price))}</span>
           <span class="bold">${escapeHtml(formatRupiah(item.subtotal))}</span>
@@ -467,6 +468,11 @@ export function ReceiptModal({
                   <div className="font-semibold text-slate-900">
                     {item.menuName}
                   </div>
+                  {item.notes && (
+                    <div className="text-[11px] text-slate-600 italic">
+                      * {item.notes}
+                    </div>
+                  )}
                   <div className="flex justify-between text-[11px] text-slate-600 tabular-nums">
                     <span>
                       {item.quantity} x {formatRupiah(item.price)}

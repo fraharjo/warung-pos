@@ -134,7 +134,7 @@ function buildInitialData(): LocalStoreData {
 }
 
 export class LocalJsonDatabase implements DatabaseAdapter {
-  readonly adapterVersion = 10;
+  readonly adapterVersion = 11;
   private writeQueue: Promise<unknown> = Promise.resolve();
   private rateLimits = new Map<string, { count: number; resetAt: number }>();
 
@@ -563,12 +563,23 @@ export class LocalJsonDatabase implements DatabaseAdapter {
         throw new AppError("Pesanan minimal harus memiliki 1 menu", 400);
       }
 
-      // Merge duplicate menuIds
-      const merged = new Map<number, number>();
+      // Merge duplicate menuIds while preserving per-item notes
+      const merged = new Map<number, { qty: number; notes: string }>();
       for (const item of input.items) {
         const qty = Math.trunc(item.quantity);
         if (qty <= 0) throw new AppError("Jumlah item harus lebih dari 0", 400);
-        merged.set(item.menuId, (merged.get(item.menuId) ?? 0) + qty);
+        const existing = merged.get(item.menuId);
+        const itemNote = item.notes?.trim() ?? "";
+        if (existing) {
+          existing.qty += qty;
+          if (itemNote && !existing.notes.includes(itemNote)) {
+            existing.notes = existing.notes
+              ? `${existing.notes}, ${itemNote}`
+              : itemNote;
+          }
+        } else {
+          merged.set(item.menuId, { qty, notes: itemNote });
+        }
       }
 
       const channel = (input.channel || DIRECT_CHANNEL).trim();
@@ -596,10 +607,15 @@ export class LocalJsonDatabase implements DatabaseAdapter {
         throw new AppError("Pilih platform untuk order ojol", 400);
       }
 
-      const resolvedItems: Array<{ menu: Menu; qty: number; unitPrice: number }> = [];
+      const resolvedItems: Array<{
+        menu: Menu;
+        qty: number;
+        unitPrice: number;
+        notes: string;
+      }> = [];
       let totalAmount = 0;
 
-      for (const [menuId, qty] of merged.entries()) {
+      for (const [menuId, { qty, notes: itemNotes }] of merged.entries()) {
         const menu = data.menus.find((m) => m.id === menuId && m.isActive);
         if (!menu) {
           throw new AppError("Salah satu menu tidak ditemukan atau nonaktif", 400);
@@ -611,7 +627,7 @@ export class LocalJsonDatabase implements DatabaseAdapter {
           );
         }
         const unitPrice = computeChannelPrice(menu.price, markupPct);
-        resolvedItems.push({ menu, qty, unitPrice });
+        resolvedItems.push({ menu, qty, unitPrice, notes: itemNotes });
         totalAmount += unitPrice * qty;
       }
 
@@ -633,16 +649,19 @@ export class LocalJsonDatabase implements DatabaseAdapter {
       const orderNumber = `ORD-${compactDate}-${String(todayCount + 1).padStart(3, "0")}`;
 
       const orderId = ++data.counters.orders;
-      const orderItems: OrderItem[] = resolvedItems.map(({ menu, qty, unitPrice }) => ({
-        id: ++data.counters.orderItems,
-        orderId,
-        menuId: menu.id,
-        menuName: menu.name,
-        category: menu.category,
-        price: unitPrice,
-        quantity: qty,
-        subtotal: unitPrice * qty,
-      }));
+      const orderItems: OrderItem[] = resolvedItems.map(
+        ({ menu, qty, unitPrice, notes: itemNotes }) => ({
+          id: ++data.counters.orderItems,
+          orderId,
+          menuId: menu.id,
+          menuName: menu.name,
+          category: menu.category,
+          price: unitPrice,
+          quantity: qty,
+          subtotal: unitPrice * qty,
+          notes: itemNotes || undefined,
+        })
+      );
 
       // Deduct stock & log
       for (const { menu, qty } of resolvedItems) {
@@ -893,6 +912,7 @@ export class LocalJsonDatabase implements DatabaseAdapter {
     return {
       ...data.settings,
       storeLogo: data.settings.storeLogo ?? "",
+      qrisImage: data.settings.qrisImage ?? "",
       quickNotes: Array.isArray(data.settings.quickNotes)
         ? data.settings.quickNotes
         : [...DEFAULT_QUICK_NOTES],
@@ -931,6 +951,10 @@ export class LocalJsonDatabase implements DatabaseAdapter {
           settings.storeLogo !== undefined
             ? settings.storeLogo
             : data.settings.storeLogo ?? "",
+        qrisImage:
+          settings.qrisImage !== undefined
+            ? settings.qrisImage
+            : data.settings.qrisImage ?? "",
         quickNotes:
           settings.quickNotes !== undefined
             ? settings.quickNotes

@@ -159,7 +159,7 @@ export function validateCreateOrderInput(
     throw new AppError("Maksimal 100 baris item per pesanan", 400);
   }
 
-  const items: Array<{ menuId: number; quantity: number }> = [];
+  const items: Array<{ menuId: number; quantity: number; notes?: string }> = [];
   for (const item of body.items) {
     if (!isRecord(item)) {
       throw new AppError("Format item pesanan tidak valid", 400);
@@ -172,7 +172,9 @@ export function validateCreateOrderInput(
     if (!Number.isInteger(quantity) || quantity <= 0 || quantity > 999) {
       throw new AppError("Jumlah item harus antara 1 sampai 999", 400);
     }
-    items.push({ menuId, quantity });
+    const itemNotes =
+      typeof item.notes === "string" ? item.notes.trim().slice(0, 120) : "";
+    items.push({ menuId, quantity, notes: itemNotes || undefined });
   }
 
   const customerName =
@@ -448,6 +450,9 @@ export function validateUpdateSettingsInput(
   }
   if (body.storeLogo !== undefined) {
     out.storeLogo = validateImageDataUrl(body.storeLogo, "Logo toko");
+  }
+  if (body.qrisImage !== undefined) {
+    out.qrisImage = validateImageDataUrl(body.qrisImage, "Gambar QRIS");
   }
   if (body.quickNotes !== undefined) {
     out.quickNotes = validateQuickNotes(body.quickNotes);

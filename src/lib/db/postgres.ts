@@ -114,7 +114,7 @@ function mapUserRow(row: Record<string, unknown>): User {
 }
 
 export class PostgresDatabase implements DatabaseAdapter {
-  readonly adapterVersion = 10;
+  readonly adapterVersion = 11;
   private pool: Pool;
   private initPromise: Promise<void> | null = null;
 
@@ -222,8 +222,10 @@ export class PostgresDatabase implements DatabaseAdapter {
         );
 
         ALTER TABLE store_settings ADD COLUMN IF NOT EXISTS store_logo TEXT NOT NULL DEFAULT '';
+        ALTER TABLE store_settings ADD COLUMN IF NOT EXISTS qris_image TEXT NOT NULL DEFAULT '';
         ALTER TABLE store_settings ADD COLUMN IF NOT EXISTS quick_notes TEXT NOT NULL DEFAULT '';
         ALTER TABLE store_settings ADD COLUMN IF NOT EXISTS platforms TEXT NOT NULL DEFAULT '';
+        ALTER TABLE order_items ADD COLUMN IF NOT EXISTS notes TEXT NOT NULL DEFAULT '';
         ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_payment_method_check;
         ALTER TABLE orders ADD COLUMN IF NOT EXISTS channel TEXT NOT NULL DEFAULT 'direct';
         ALTER TABLE orders ADD COLUMN IF NOT EXISTS channel_name TEXT NOT NULL DEFAULT 'Langsung';
@@ -783,11 +785,22 @@ export class PostgresDatabase implements DatabaseAdapter {
       throw new AppError("Pesanan minimal harus memiliki 1 menu", 400);
     }
 
-    const merged = new Map<number, number>();
+    const merged = new Map<number, { qty: number; notes: string }>();
     for (const item of input.items) {
       const qty = Math.trunc(item.quantity);
       if (qty <= 0) throw new AppError("Jumlah item harus lebih dari 0", 400);
-      merged.set(item.menuId, (merged.get(item.menuId) ?? 0) + qty);
+      const existing = merged.get(item.menuId);
+      const itemNote = item.notes?.trim() ?? "";
+      if (existing) {
+        existing.qty += qty;
+        if (itemNote && !existing.notes.includes(itemNote)) {
+          existing.notes = existing.notes
+            ? `${existing.notes}, ${itemNote}`
+            : itemNote;
+        }
+      } else {
+        merged.set(item.menuId, { qty, notes: itemNote });
+      }
     }
 
     const channel = (input.channel || DIRECT_CHANNEL).trim();
@@ -813,7 +826,12 @@ export class PostgresDatabase implements DatabaseAdapter {
 
     return this.withTx(async (client) => {
       const menuIds = Array.from(merged.keys()).sort((a, b) => a - b);
-      const resolvedItems: Array<{ menu: Menu; qty: number; unitPrice: number }> = [];
+      const resolvedItems: Array<{
+        menu: Menu;
+        qty: number;
+        unitPrice: number;
+        notes: string;
+      }> = [];
       let totalAmount = 0;
 
       for (const menuId of menuIds) {
@@ -825,7 +843,7 @@ export class PostgresDatabase implements DatabaseAdapter {
           throw new AppError("Salah satu menu tidak ditemukan atau nonaktif", 400);
         }
         const menu = mapMenuRow(res.rows[0]);
-        const qty = merged.get(menuId)!;
+        const { qty, notes: itemNotes } = merged.get(menuId)!;
         if (menu.trackStock && menu.stock < qty) {
           throw new AppError(
             `Stok ${menu.name} tidak mencukupi (tersisa ${menu.stock})`,
@@ -833,7 +851,7 @@ export class PostgresDatabase implements DatabaseAdapter {
           );
         }
         const unitPrice = computeChannelPrice(menu.price, markupPct);
-        resolvedItems.push({ menu, qty, unitPrice });
+        resolvedItems.push({ menu, qty, unitPrice, notes: itemNotes });
         totalAmount += unitPrice * qty;
       }
 
@@ -895,12 +913,12 @@ export class PostgresDatabase implements DatabaseAdapter {
       const orderId = Number(orderRow.id);
       const items: OrderItem[] = [];
 
-      for (const { menu, qty, unitPrice } of resolvedItems) {
+      for (const { menu, qty, unitPrice, notes: itemNotes } of resolvedItems) {
         const subtotal = unitPrice * qty;
         const itemRes = await client.query(
-          `INSERT INTO order_items (order_id, menu_id, menu_name, category, price, quantity, subtotal)
-           VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
-          [orderId, menu.id, menu.name, menu.category, unitPrice, qty, subtotal]
+          `INSERT INTO order_items (order_id, menu_id, menu_name, category, price, quantity, subtotal, notes)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
+          [orderId, menu.id, menu.name, menu.category, unitPrice, qty, subtotal, itemNotes]
         );
         const ir = itemRes.rows[0];
         items.push({
@@ -912,6 +930,7 @@ export class PostgresDatabase implements DatabaseAdapter {
           price: Number(ir.price),
           quantity: Number(ir.quantity),
           subtotal: Number(ir.subtotal),
+          notes: ir.notes ? String(ir.notes) : undefined,
         });
 
         if (menu.trackStock) {
@@ -981,6 +1000,7 @@ export class PostgresDatabase implements DatabaseAdapter {
         price: Number(ir.price),
         quantity: Number(ir.quantity),
         subtotal: Number(ir.subtotal),
+        notes: ir.notes ? String(ir.notes) : undefined,
       });
       itemsByOrder.set(orderId, list);
     }
@@ -1232,6 +1252,7 @@ export class PostgresDatabase implements DatabaseAdapter {
       storePhone: String(r.store_phone),
       receiptFooter: String(r.receipt_footer),
       storeLogo: r.store_logo ? String(r.store_logo) : "",
+      qrisImage: r.qris_image ? String(r.qris_image) : "",
       quickNotes: parseQuickNotes(r.quick_notes),
       platforms: parsePlatforms(r.platforms),
     };
@@ -1262,6 +1283,8 @@ export class PostgresDatabase implements DatabaseAdapter {
           : cur.receiptFooter,
       storeLogo:
         settings.storeLogo !== undefined ? settings.storeLogo : cur.storeLogo,
+      qrisImage:
+        settings.qrisImage !== undefined ? settings.qrisImage : cur.qrisImage,
       quickNotes:
         settings.quickNotes !== undefined ? settings.quickNotes : cur.quickNotes,
       platforms:
@@ -1270,7 +1293,7 @@ export class PostgresDatabase implements DatabaseAdapter {
 
     await this.pool.query(
       `UPDATE store_settings
-       SET store_name = $1, store_address = $2, store_phone = $3, receipt_footer = $4, store_logo = $5, quick_notes = $6, platforms = $7
+       SET store_name = $1, store_address = $2, store_phone = $3, receipt_footer = $4, store_logo = $5, qris_image = $6, quick_notes = $7, platforms = $8
        WHERE id = 1`,
       [
         next.storeName,
@@ -1278,6 +1301,7 @@ export class PostgresDatabase implements DatabaseAdapter {
         next.storePhone,
         next.receiptFooter,
         next.storeLogo,
+        next.qrisImage,
         JSON.stringify(next.quickNotes),
         JSON.stringify(next.platforms),
       ]

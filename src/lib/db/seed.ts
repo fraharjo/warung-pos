@@ -21,6 +21,7 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   storePhone: "0812-3456-7890",
   receiptFooter: "Terima kasih atas pesanannya! Selamat menikmati.",
   storeLogo: "",
+  qrisImage: "",
   quickNotes: [...DEFAULT_QUICK_NOTES],
   platforms: DEFAULT_PLATFORMS.map((p) => ({ ...p })),
 };

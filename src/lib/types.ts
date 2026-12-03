@@ -63,6 +63,7 @@ export interface OrderItem {
   price: number;
   quantity: number;
   subtotal: number;
+  notes?: string;
 }
 
 export interface Order {
@@ -106,6 +107,7 @@ export interface StoreSettings {
   storePhone: string;
   receiptFooter: string;
   storeLogo: string;
+  qrisImage: string;
   quickNotes: string[];
   platforms: PlatformConfig[];
 }
@@ -164,6 +166,7 @@ export interface CreateOrderInput {
   items: Array<{
     menuId: number;
     quantity: number;
+    notes?: string;
   }>;
 }
 

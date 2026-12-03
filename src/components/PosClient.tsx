@@ -7,8 +7,6 @@ import {
   Plus,
   Minus,
   Trash2,
-  Banknote,
-  QrCode,
   Printer,
   LogOut,
   History,
@@ -18,12 +16,10 @@ import {
   CheckCircle2,
   Search,
   X,
-  ChevronDown,
-  ChevronUp,
   ChevronLeft,
   ChevronRight,
   RotateCcw,
-  SlidersHorizontal,
+  Bike,
 } from "lucide-react";
 import {
   CATEGORY_LABELS,
@@ -44,6 +40,8 @@ import type {
   StoreSettings,
 } from "@/lib/types";
 import { ReceiptModal } from "./ReceiptModal";
+import { ItemNoteModal } from "./ItemNoteModal";
+import { PaymentModal } from "./PaymentModal";
 import { BrandLogo } from "./BrandLogo";
 import { DemoBanner } from "./DemoBanner";
 
@@ -62,14 +60,28 @@ interface CartEntry {
 
 type DiningMode = "dine_in" | "takeaway";
 
+interface ItemNoteState {
+  chips: string[];
+  custom: string;
+}
+
 interface DraftSnapshot {
   cart: Record<number, number>;
   diningMode: DiningMode;
   selectedChips: string[];
+  tableNumber?: string;
+  itemNotes?: Record<number, ItemNoteState>;
   customerName: string;
   notes: string;
   paymentMethod: PaymentMethod;
   cashInput: string;
+}
+
+function formatItemNoteText(note?: ItemNoteState): string {
+  if (!note) return "";
+  const parts = [...note.chips];
+  if (note.custom.trim()) parts.push(note.custom.trim());
+  return parts.join(", ");
 }
 
 const DRAFT_STORAGE_KEY = "warung_pos_draft_v1";
@@ -165,10 +177,12 @@ export function PosClient({
       ? settings.quickNotes
       : DEFAULT_QUICK_NOTE_CHIPS
   );
-  const [editingQuickNotes, setEditingQuickNotes] = useState(false);
-  const [newQuickNoteInput, setNewQuickNoteInput] = useState("");
   const [savingQuickNotes, setSavingQuickNotes] = useState(false);
   const [selectedChips, setSelectedChips] = useState<string[]>([]);
+  const [tableNumber, setTableNumber] = useState("");
+  const [itemNotes, setItemNotes] = useState<Record<number, ItemNoteState>>({});
+  const [noteModalMenu, setNoteModalMenu] = useState<Menu | null>(null);
+  const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [customerName, setCustomerName] = useState("");
   const [notes, setNotes] = useState("");
   const [showExtraFields, setShowExtraFields] = useState(false);
@@ -489,12 +503,6 @@ export function PosClient({
     setCart((prev) => ({ ...prev, [menu.id]: nextQty }));
   }
 
-  function toggleChip(chip: string) {
-    setSelectedChips((prev) =>
-      prev.includes(chip) ? prev.filter((c) => c !== chip) : [...prev, chip]
-    );
-  }
-
   async function persistQuickNotes(nextNotes: string[]) {
     setSavingQuickNotes(true);
     try {
@@ -516,36 +524,18 @@ export function PosClient({
     }
   }
 
-  async function handleAddQuickNote() {
-    const trimmed = newQuickNoteInput.trim();
-    if (!trimmed) return;
-    if (trimmed.length > 30) {
-      showToast("error", "Catatan cepat maksimal 30 karakter");
-      return;
-    }
-    if (quickNotes.some((n) => n.toLowerCase() === trimmed.toLowerCase())) {
-      showToast("error", `Catatan "${trimmed}" sudah ada`);
-      return;
-    }
-    if (quickNotes.length >= 12) {
-      showToast("error", "Maksimal 12 catatan cepat");
-      return;
-    }
-    const next = [...quickNotes, trimmed];
-    setNewQuickNoteInput("");
-    await persistQuickNotes(next);
-  }
-
   function resetDraftState() {
     setCart({});
     setDiningMode("dine_in");
     setSelectedChips([]);
+    setTableNumber("");
+    setItemNotes({});
     setCustomerName("");
     setNotes("");
     setShowExtraFields(false);
     setCashInput("");
-    setChannel("direct");
     setExternalRef("");
+    setShowPaymentModal(false);
   }
 
   function handleClearCartWithUndo() {
@@ -554,6 +544,8 @@ export function PosClient({
       cart: { ...cart },
       diningMode,
       selectedChips: [...selectedChips],
+      tableNumber,
+      itemNotes: { ...itemNotes },
       customerName,
       notes,
       paymentMethod,
@@ -567,11 +559,13 @@ export function PosClient({
     setCart(snapshot.cart);
     setDiningMode(snapshot.diningMode);
     setSelectedChips(snapshot.selectedChips);
+    setTableNumber(snapshot.tableNumber ?? "");
+    setItemNotes(snapshot.itemNotes ?? {});
     setCustomerName(snapshot.customerName);
     setNotes(snapshot.notes);
     setPaymentMethod(snapshot.paymentMethod);
     setCashInput(snapshot.cashInput);
-    if (snapshot.customerName.trim() || snapshot.notes.trim()) {
+    if (snapshot.notes.trim()) {
       setShowExtraFields(true);
     }
     dismissToast();
@@ -604,11 +598,20 @@ export function PosClient({
 
     setSubmitting(true);
     try {
+      const trimmedName = customerName.trim();
+      const trimmedTable = tableNumber.trim();
+      const resolvedCustomerName =
+        !isPlatformOrder && diningMode === "dine_in" && trimmedTable
+          ? trimmedName
+            ? `Meja ${trimmedTable} · ${trimmedName}`
+            : `Meja ${trimmedTable}`
+          : trimmedName;
+
       const res = await fetch("/api/orders", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          customerName: customerName.trim(),
+          customerName: resolvedCustomerName,
           paymentMethod: isPlatformOrder ? "platform" : paymentMethod,
           amountPaid: effectivePaid,
           notes: composeOrderNotes(),
@@ -617,6 +620,7 @@ export function PosClient({
           items: cartEntries.map((entry) => ({
             menuId: entry.menu.id,
             quantity: entry.quantity,
+            notes: formatItemNoteText(itemNotes[entry.menu.id]) || undefined,
           })),
         }),
       });
@@ -674,22 +678,13 @@ export function PosClient({
     orders.length
   );
 
-  const canCheckout =
-    !submitting &&
-    cartEntries.length > 0 &&
-    (isPlatformOrder || paymentMethod === "qris" || parsedCash >= totalAmount);
-
-  const checkoutButtonLabel = submitting
-    ? "Menyimpan Pesanan..."
-    : cartEntries.length === 0
-    ? "Pilih Menu Dulu"
-    : isPlatformOrder
-    ? `Simpan Order ${activePlatform?.name ?? "Ojol"}`
-    : paymentMethod === "cash" && parsedCash === 0
-    ? "Masukkan Uang Tunai"
-    : paymentMethod === "cash" && parsedCash < totalAmount
-    ? `Kurang ${formatRupiah(totalAmount - parsedCash)}`
-    : "Bayar & Simpan Pesanan";
+  const todayOjolCount = useMemo(
+    () =>
+      orders.filter(
+        (o) => o.status === "completed" && o.paymentMethod === "platform"
+      ).length,
+    [orders]
+  );
 
   return (
     <div
@@ -720,24 +715,63 @@ export function PosClient({
             </div>
           </div>
 
-          {/* Center Mode Switch (Desktop) */}
+          {/* Center Mode Switch (Desktop): Walk-in | Ojol | Riwayat */}
           <nav
             aria-label="Navigasi Kasir"
-            className="hidden md:flex items-center bg-slate-100 p-1 rounded-lg border border-slate-200"
+            className="hidden md:flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200"
           >
             <button
               type="button"
-              onClick={() => setActiveTab("order")}
-              aria-current={activeTab === "order" ? "page" : undefined}
-              className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-md text-sm font-semibold transition cursor-pointer whitespace-nowrap ${
-                activeTab === "order"
-                  ? "bg-white text-blue-700 border border-slate-200"
-                  : "text-slate-600 hover:text-slate-900 border border-transparent"
+              onClick={() => {
+                setActiveTab("order");
+                setChannel("direct");
+                setExternalRef("");
+              }}
+              aria-current={
+                activeTab === "order" && !isPlatformOrder ? "page" : undefined
+              }
+              className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-sm font-semibold transition cursor-pointer whitespace-nowrap ${
+                activeTab === "order" && !isPlatformOrder
+                  ? "bg-blue-700 text-white shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
               }`}
             >
               <ShoppingBag className="w-4 h-4" aria-hidden="true" />
-              <span>Kasir</span>
+              <span>{platforms.length > 0 ? "Walk-in" : "Kasir"}</span>
             </button>
+            {platforms.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab("order");
+                  if (channel === "direct") {
+                    setChannel(platforms[0].slug);
+                  }
+                }}
+                aria-current={
+                  activeTab === "order" && isPlatformOrder ? "page" : undefined
+                }
+                className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-sm font-semibold transition cursor-pointer whitespace-nowrap ${
+                  activeTab === "order" && isPlatformOrder
+                    ? "bg-amber-600 text-white shadow-xs"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                <Bike className="w-4 h-4" aria-hidden="true" />
+                <span>Ojol</span>
+                {todayOjolCount > 0 && (
+                  <span
+                    className={`text-xs font-mono px-1.5 py-0.5 rounded tabular-nums ${
+                      activeTab === "order" && isPlatformOrder
+                        ? "bg-amber-700/80 text-white"
+                        : "bg-slate-200 text-slate-800"
+                    }`}
+                  >
+                    {todayOjolCount}
+                  </span>
+                )}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -745,7 +779,7 @@ export function PosClient({
                 refreshData();
               }}
               aria-current={activeTab === "history" ? "page" : undefined}
-              className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-md text-sm font-semibold transition cursor-pointer whitespace-nowrap ${
+              className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-sm font-semibold transition cursor-pointer whitespace-nowrap ${
                 activeTab === "history"
                   ? "bg-white text-blue-700 border border-slate-200"
                   : "text-slate-600 hover:text-slate-900 border border-transparent"
@@ -801,16 +835,41 @@ export function PosClient({
         <div className="md:hidden border-t border-slate-200 px-4 py-2 flex gap-2 bg-white">
           <button
             type="button"
-            onClick={() => setActiveTab("order")}
+            onClick={() => {
+              setActiveTab("order");
+              setChannel("direct");
+              setExternalRef("");
+            }}
             className={`flex-1 min-h-[40px] flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
-              activeTab === "order"
+              activeTab === "order" && !isPlatformOrder
                 ? "bg-blue-700 text-white"
                 : "bg-slate-100 text-slate-700"
             }`}
           >
             <ShoppingBag className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Kasir</span>
+            <span>{platforms.length > 0 ? "Walk-in" : "Kasir"}</span>
           </button>
+          {platforms.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab("order");
+                if (channel === "direct") {
+                  setChannel(platforms[0].slug);
+                }
+              }}
+              className={`flex-1 min-h-[40px] flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
+                activeTab === "order" && isPlatformOrder
+                  ? "bg-amber-600 text-white"
+                  : "bg-slate-100 text-slate-700"
+              }`}
+            >
+              <Bike className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>
+                Ojol{todayOjolCount > 0 ? ` (${todayOjolCount})` : ""}
+              </span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -1119,7 +1178,7 @@ export function PosClient({
             <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">
               <div className="flex items-center gap-2">
                 <h2 className="font-bold text-slate-900 text-base">
-                  Pesanan Aktif
+                  {isPlatformOrder ? "Order Ojol" : "Pesanan Aktif"}
                 </h2>
                 {totalItems > 0 && (
                   <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-800 text-xs font-bold font-mono tabular-nums">
@@ -1138,55 +1197,189 @@ export function PosClient({
               )}
             </div>
 
-            {/* 1-Tap Dining Mode Toggle (Makan Sini / Bungkus) — locked to Bungkus for Ojol */}
-            <div className="px-5 py-2.5 border-b border-slate-200 bg-slate-50 shrink-0">
+            {/* Order Mode Controls (Walk-in vs Ojol) + Customer/Ref + Global Note */}
+            <div className="px-5 py-3.5 border-b border-slate-200 bg-white space-y-3 shrink-0">
               {isPlatformOrder && activePlatform ? (
-                <div className="min-h-[38px] px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-950 text-xs font-bold flex items-center justify-between gap-2">
-                  <span>Bungkus · {activePlatform.name}</span>
-                  {activeMarkupPct > 0 && (
-                    <span className="font-mono text-[11px] font-semibold text-amber-800">
-                      Markup +{activeMarkupPct}%
-                    </span>
-                  )}
+                <>
+                  {/* Ojol Platform Pills */}
+                  <div
+                    className="flex flex-wrap gap-1.5"
+                    role="group"
+                    aria-label="Pilih platform ojol"
+                  >
+                    {platforms.map((p) => (
+                      <button
+                        key={p.slug}
+                        type="button"
+                        aria-pressed={channel === p.slug}
+                        onClick={() => setChannel(p.slug)}
+                        className={`min-h-[38px] px-3.5 py-1.5 rounded-full border text-xs font-bold transition cursor-pointer ${
+                          channel === p.slug
+                            ? "bg-amber-600 border-amber-600 text-white shadow-xs"
+                            : "bg-white border-slate-300 text-slate-700 hover:border-slate-500"
+                        }`}
+                      >
+                        {p.name}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Kode Order Ojol + Optional Customer/Driver */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div>
+                      <label
+                        htmlFor="pos-external-ref"
+                        className="block text-[11px] font-semibold text-slate-600 mb-1"
+                      >
+                        Kode order
+                      </label>
+                      <input
+                        id="pos-external-ref"
+                        type="text"
+                        maxLength={40}
+                        value={externalRef}
+                        onChange={(e) => setExternalRef(e.target.value)}
+                        placeholder="Misal GF-84721"
+                        className="w-full min-h-[40px] rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-mono font-semibold text-slate-900 placeholder:font-sans placeholder:font-normal placeholder:text-slate-400 focus:border-amber-600"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="pos-ojol-customer"
+                        className="block text-[11px] font-semibold text-slate-600 mb-1"
+                      >
+                        Pelanggan / Driver
+                      </label>
+                      <input
+                        id="pos-ojol-customer"
+                        type="text"
+                        maxLength={80}
+                        value={customerName}
+                        onChange={(e) => setCustomerName(e.target.value)}
+                        placeholder="Opsional"
+                        className="w-full min-h-[40px] rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-amber-600"
+                      />
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <>
+                  {/* Walk-in Dining Mode Toggle */}
+                  <div
+                    className="grid grid-cols-2 gap-2"
+                    role="group"
+                    aria-label="Jenis pesanan"
+                  >
+                    <button
+                      type="button"
+                      aria-pressed={diningMode === "dine_in"}
+                      onClick={() => setDiningMode("dine_in")}
+                      className={`min-h-[40px] py-2 px-3 rounded-xl text-xs font-bold transition cursor-pointer ${
+                        diningMode === "dine_in"
+                          ? "bg-slate-900 text-white"
+                          : "bg-white border border-slate-300 text-slate-700 hover:border-slate-500"
+                      }`}
+                    >
+                      Makan Sini
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={diningMode === "takeaway"}
+                      onClick={() => setDiningMode("takeaway")}
+                      className={`min-h-[40px] py-2 px-3 rounded-xl text-xs font-bold transition cursor-pointer ${
+                        diningMode === "takeaway"
+                          ? "bg-slate-900 text-white"
+                          : "bg-white border border-slate-300 text-slate-700 hover:border-slate-500"
+                      }`}
+                    >
+                      Bungkus
+                    </button>
+                  </div>
+
+                  {/* Meja + Nama Pelanggan */}
+                  <div className="flex gap-2">
+                    {diningMode === "dine_in" && (
+                      <div className="w-24 shrink-0">
+                        <label
+                          htmlFor="pos-table-number"
+                          className="block text-[11px] font-semibold text-slate-600 mb-1"
+                        >
+                          Meja
+                        </label>
+                        <input
+                          id="pos-table-number"
+                          type="text"
+                          maxLength={12}
+                          value={tableNumber}
+                          onChange={(e) => setTableNumber(e.target.value)}
+                          placeholder="12"
+                          className="w-full min-h-[40px] rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-900 placeholder:text-slate-400 focus:border-blue-700"
+                        />
+                      </div>
+                    )}
+                    <div className="flex-1 min-w-0">
+                      <label
+                        htmlFor="pos-customer-name"
+                        className="block text-[11px] font-semibold text-slate-600 mb-1"
+                      >
+                        Nama pelanggan
+                      </label>
+                      <input
+                        id="pos-customer-name"
+                        type="text"
+                        maxLength={80}
+                        value={customerName}
+                        onChange={(e) => setCustomerName(e.target.value)}
+                        placeholder="Opsional (misal Pak Budi)"
+                        className="w-full min-h-[40px] rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-700"
+                      />
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {/* Dashed Global Order Note Button / Input */}
+              {showExtraFields || notes.trim() ? (
+                <div className="relative">
+                  <label htmlFor="pos-order-notes" className="sr-only">
+                    Catatan untuk seluruh order
+                  </label>
+                  <input
+                    id="pos-order-notes"
+                    type="text"
+                    maxLength={200}
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    placeholder="Catatan untuk seluruh order..."
+                    className="w-full min-h-[40px] rounded-xl border border-blue-300 bg-blue-50/40 pl-3 pr-9 py-2 text-xs text-slate-900 placeholder:text-slate-500 focus:border-blue-700"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNotes("");
+                      setShowExtraFields(false);
+                    }}
+                    aria-label="Hapus catatan order"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-md text-slate-500 hover:text-slate-900 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
                 </div>
               ) : (
-                <div
-                  className="grid grid-cols-2 gap-1.5"
-                  role="group"
-                  aria-label="Jenis pesanan"
+                <button
+                  type="button"
+                  onClick={() => setShowExtraFields(true)}
+                  className="w-full min-h-[40px] px-3.5 py-2 rounded-xl border border-dashed border-slate-300 hover:border-blue-600 hover:bg-blue-50/40 text-left text-xs font-semibold text-blue-700 transition cursor-pointer"
                 >
-                  <button
-                    type="button"
-                    aria-pressed={diningMode === "dine_in"}
-                    onClick={() => setDiningMode("dine_in")}
-                    className={`min-h-[38px] py-1.5 px-3 rounded-lg text-xs font-bold transition cursor-pointer ${
-                      diningMode === "dine_in"
-                        ? "bg-slate-900 text-white"
-                        : "bg-white border border-slate-200 text-slate-700 hover:border-slate-400"
-                    }`}
-                  >
-                    Makan Sini
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={diningMode === "takeaway"}
-                    onClick={() => setDiningMode("takeaway")}
-                    className={`min-h-[38px] py-1.5 px-3 rounded-lg text-xs font-bold transition cursor-pointer ${
-                      diningMode === "takeaway"
-                        ? "bg-slate-900 text-white"
-                        : "bg-white border border-slate-200 text-slate-700 hover:border-slate-400"
-                    }`}
-                  >
-                    Bungkus
-                  </button>
-                </div>
+                  + Catatan untuk seluruh order
+                </button>
               )}
             </div>
 
-            {/* Scrollable Line Items */}
-            <div className="flex-1 lg:min-h-0 lg:overflow-y-auto px-5 py-3 divide-y divide-slate-200">
+            {/* Scrollable Line Items — Spacious, Category-Labeled, Per-Item Notes */}
+            <div className="flex-1 lg:min-h-0 lg:overflow-y-auto px-5 py-2 divide-y divide-slate-200">
               {cartEntries.length === 0 ? (
-                <div className="py-10 text-center">
+                <div className="py-12 text-center">
                   <ShoppingBag
                     className="w-8 h-8 mx-auto mb-2 text-slate-400"
                     aria-hidden="true"
@@ -1195,7 +1388,7 @@ export function PosClient({
                     Belum ada menu dipilih
                   </p>
                   <p className="text-xs text-slate-600 mt-0.5">
-                    Ketuk menu untuk mulai mencatat pesanan.
+                    Ketuk menu di kiri untuk mulai mencatat pesanan.
                   </p>
                 </div>
               ) : (
@@ -1204,321 +1397,173 @@ export function PosClient({
                     menu.price,
                     activeMarkupPct
                   );
-                  return (
-                  <div
-                    key={menu.id}
-                    className="py-3 flex items-center justify-between gap-2.5"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="font-semibold text-sm text-slate-900 truncate">
-                        {menu.name}
-                      </div>
-                      <div className="text-xs text-slate-600 font-mono tabular-nums mt-0.5">
-                        {formatRupiah(unitPrice)} × {quantity} ={" "}
-                        <span className="font-bold text-slate-900">
-                          {formatRupiah(unitPrice * quantity)}
-                        </span>
-                      </div>
-                    </div>
+                  const noteEntry = itemNotes[menu.id];
+                  const activeChips = noteEntry?.chips ?? [];
+                  const activeCustom = noteEntry?.custom?.trim() ?? "";
+                  const catLabel = (
+                    categoryMap[menu.category] ||
+                    CATEGORY_LABELS[menu.category] ||
+                    menu.category
+                  ).toUpperCase();
 
-                    {/* 40x40px Rush-Hour Touch Controls */}
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => updateCartQty(menu, -1)}
-                        className="w-10 h-10 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 flex items-center justify-center text-slate-800 cursor-pointer"
-                        aria-label={`Kurangi ${menu.name}`}
-                      >
-                        <Minus className="w-4 h-4" />
-                      </button>
-                      <span className="w-7 text-center text-sm font-bold font-mono tabular-nums text-slate-900">
-                        {quantity}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => updateCartQty(menu, 1)}
-                        className="w-10 h-10 rounded-lg border border-slate-300 bg-white hover:bg-blue-50 hover:border-blue-700 flex items-center justify-center text-blue-700 cursor-pointer"
-                        aria-label={`Tambah ${menu.name}`}
-                      >
-                        <Plus className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => updateCartQty(menu, -quantity)}
-                        className="w-10 h-10 ml-1 rounded-lg border border-transparent text-slate-600 hover:text-red-700 hover:bg-red-50 hover:border-red-200 flex items-center justify-center cursor-pointer"
-                        aria-label={`Hapus ${menu.name} dari keranjang`}
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                  return (
+                    <div key={menu.id} className="py-3.5 space-y-2">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                        {catLabel}
+                      </div>
+                      <div className="flex items-start justify-between gap-2.5">
+                        <div className="min-w-0 flex-1">
+                          <div className="font-bold text-sm text-slate-900 leading-snug">
+                            {menu.name}
+                          </div>
+                          <div className="text-xs text-slate-600 font-mono tabular-nums mt-0.5">
+                            {formatRupiah(unitPrice)}
+                            {quantity > 1 && (
+                              <span className="text-slate-900 font-semibold">
+                                {" "}
+                                × {quantity} = {formatRupiah(unitPrice * quantity)}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Compact 3-Part Qty Control (Trash when qty=1, Minus when qty>1) */}
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => updateCartQty(menu, -1)}
+                            className={`w-9 h-9 rounded-lg border flex items-center justify-center transition cursor-pointer ${
+                              quantity === 1
+                                ? "border-slate-300 bg-white text-red-600 hover:bg-red-50 hover:border-red-300"
+                                : "border-slate-300 bg-white text-slate-800 hover:bg-slate-100"
+                            }`}
+                            aria-label={
+                              quantity === 1
+                                ? `Hapus ${menu.name} dari keranjang`
+                                : `Kurangi ${menu.name}`
+                            }
+                          >
+                            {quantity === 1 ? (
+                              <Trash2 className="w-4 h-4" />
+                            ) : (
+                              <Minus className="w-4 h-4" />
+                            )}
+                          </button>
+                          <span className="w-6 text-center text-sm font-bold font-mono tabular-nums text-slate-900">
+                            {quantity}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => updateCartQty(menu, 1)}
+                            className="w-9 h-9 rounded-lg border border-slate-300 bg-white hover:bg-blue-50 hover:border-blue-700 flex items-center justify-center text-blue-700 transition cursor-pointer"
+                            aria-label={`Tambah ${menu.name}`}
+                          >
+                            <Plus className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Per-Item Note Chips + "+ Catatan" Button */}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {activeChips.map((chip) => (
+                          <span
+                            key={chip}
+                            className="inline-flex items-center gap-1 pl-2.5 pr-1.5 py-0.5 rounded-full bg-blue-50 border border-blue-200 text-blue-700 text-xs font-semibold"
+                          >
+                            <span>{chip}</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setItemNotes((prev) => {
+                                  const cur = prev[menu.id] ?? {
+                                    chips: [],
+                                    custom: "",
+                                  };
+                                  return {
+                                    ...prev,
+                                    [menu.id]: {
+                                      ...cur,
+                                      chips: cur.chips.filter((c) => c !== chip),
+                                    },
+                                  };
+                                })
+                              }
+                              aria-label={`Hapus catatan ${chip} dari ${menu.name}`}
+                              className="p-0.5 rounded-full hover:bg-blue-200/70 cursor-pointer"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </span>
+                        ))}
+                        {activeCustom && (
+                          <span className="inline-flex items-center gap-1 pl-2.5 pr-1.5 py-0.5 rounded-full bg-blue-50 border border-blue-200 text-blue-700 text-xs font-semibold">
+                            <span className="max-w-[180px] truncate">
+                              {activeCustom}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setItemNotes((prev) => {
+                                  const cur = prev[menu.id] ?? {
+                                    chips: [],
+                                    custom: "",
+                                  };
+                                  return {
+                                    ...prev,
+                                    [menu.id]: { ...cur, custom: "" },
+                                  };
+                                })
+                              }
+                              aria-label={`Hapus catatan tambahan dari ${menu.name}`}
+                              className="p-0.5 rounded-full hover:bg-blue-200/70 cursor-pointer"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setNoteModalMenu(menu)}
+                          className="inline-flex items-center px-2.5 py-0.5 rounded-full border border-dashed border-slate-300 hover:border-blue-600 hover:bg-blue-50/40 text-xs font-semibold text-blue-700 transition cursor-pointer"
+                        >
+                          + Catatan
+                        </button>
+                      </div>
                     </div>
-                  </div>
                   );
                 })
               )}
             </div>
 
-            {/* Quick Warung Modifiers + Collapsible Optional Customer/Notes */}
-            <div className="px-5 py-2.5 border-t border-slate-200 bg-slate-50 space-y-2 shrink-0">
-              <div className="flex flex-wrap items-center gap-1.5">
-                {quickNotes.map((chip) => {
-                  const active = selectedChips.includes(chip);
-                  return (
-                    <button
-                      key={chip}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => toggleChip(chip)}
-                      className={`min-h-[36px] px-2.5 py-1.5 rounded-md text-xs font-semibold border transition cursor-pointer ${
-                        active
-                          ? "bg-blue-700 text-white border-blue-700"
-                          : "bg-white text-slate-700 border-slate-300 hover:border-slate-500"
-                      }`}
-                    >
-                      {chip}
-                    </button>
-                  );
-                })}
-                <button
-                  type="button"
-                  onClick={() => setEditingQuickNotes((v) => !v)}
-                  aria-expanded={editingQuickNotes}
-                  title="Atur tombol catatan cepat"
-                  className={`min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-semibold border transition cursor-pointer ${
-                    editingQuickNotes
-                      ? "bg-slate-900 text-white border-slate-900"
-                      : "bg-white text-slate-600 border-dashed border-slate-300 hover:border-slate-500 hover:text-slate-900"
-                  }`}
-                >
-                  <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>{editingQuickNotes ? "Selesai" : "Atur"}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowExtraFields((v) => !v)}
-                  aria-expanded={showExtraFields}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-semibold text-blue-700 hover:bg-blue-50 transition cursor-pointer"
-                >
-                  <span>
-                    {customerName || notes
-                      ? "Edit Nama / Catatan"
-                      : "+ Nama / Catatan"}
-                  </span>
-                  {showExtraFields ? (
-                    <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
-                  ) : (
-                    <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
-                  )}
-                </button>
-              </div>
-
-              {editingQuickNotes && (
-                <div className="rounded-lg border border-slate-200 bg-white p-3 space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-slate-800">
-                      Kustomisasi Catatan Cepat ({quickNotes.length}/12)
-                    </span>
-                    <button
-                      type="button"
-                      disabled={savingQuickNotes}
-                      onClick={async () => {
-                        await persistQuickNotes(DEFAULT_QUICK_NOTE_CHIPS);
-                      }}
-                      className="text-[11px] font-semibold text-slate-500 hover:text-slate-900 cursor-pointer"
-                    >
-                      Reset Default
-                    </button>
-                  </div>
-
-                  {quickNotes.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5">
-                      {quickNotes.map((chip) => (
-                        <span
-                          key={chip}
-                          className="inline-flex items-center gap-1 pl-2.5 pr-1 py-1 rounded-md bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-800"
-                        >
-                          <span>{chip}</span>
-                          <button
-                            type="button"
-                            disabled={savingQuickNotes}
-                            onClick={async () => {
-                              const next = quickNotes.filter((c) => c !== chip);
-                              setSelectedChips((prev) =>
-                                prev.filter((c) => c !== chip)
-                              );
-                              await persistQuickNotes(next);
-                            }}
-                            aria-label={`Hapus catatan cepat ${chip}`}
-                            className="p-0.5 rounded hover:bg-red-100 hover:text-red-700 text-slate-500 cursor-pointer"
-                          >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
-                        </span>
-                      ))}
-                    </div>
-                  )}
-
-                  <div className="flex gap-1.5">
-                    <input
-                      type="text"
-                      maxLength={30}
-                      value={newQuickNoteInput}
-                      onChange={(e) => setNewQuickNoteInput(e.target.value)}
-                      onKeyDown={async (e) => {
-                        if (e.key === "Enter") {
-                          e.preventDefault();
-                          await handleAddQuickNote();
-                        }
-                      }}
-                      placeholder="Contoh: Tanpa Bawang, Extra Sambal..."
-                      className="flex-1 min-w-0 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-700"
-                    />
-                    <button
-                      type="button"
-                      disabled={
-                        savingQuickNotes ||
-                        !newQuickNoteInput.trim() ||
-                        quickNotes.length >= 12
-                      }
-                      onClick={handleAddQuickNote}
-                      className="px-3 py-1.5 rounded-lg bg-blue-700 hover:bg-blue-800 disabled:bg-slate-200 disabled:text-slate-500 text-white text-xs font-semibold cursor-pointer shrink-0"
-                    >
-                      Tambah
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {showExtraFields && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2 pt-1">
-                  <div>
-                    <label htmlFor="pos-customer-name" className="sr-only">
-                      Nama pelanggan atau nomor meja
-                    </label>
-                    <input
-                      id="pos-customer-name"
-                      type="text"
-                      value={customerName}
-                      onChange={(e) => setCustomerName(e.target.value)}
-                      placeholder="Nama pelanggan / meja (opsional)"
-                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-500 focus:border-blue-700"
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="pos-order-notes" className="sr-only">
-                      Catatan tambahan
-                    </label>
-                    <input
-                      id="pos-order-notes"
-                      type="text"
-                      value={notes}
-                      onChange={(e) => setNotes(e.target.value)}
-                      placeholder="Catatan tambahan (opsional)"
-                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-500 focus:border-blue-700"
-                    />
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Pinned Checkout Form (Enter submits cleanly) */}
-            <form
-              onSubmit={handleCheckout}
-              className="px-5 py-4 border-t border-slate-200 bg-white space-y-3 shrink-0"
-            >
-              {/* Total Strip */}
-              <div className="rounded-lg bg-slate-900 text-white px-4 py-3 flex items-baseline justify-between gap-2">
-                <div>
-                  <div className="text-xs font-medium text-slate-300">
-                    Total Order ({totalItems} item)
-                  </div>
-                </div>
-                <div className="text-2xl font-extrabold font-mono tracking-tight tabular-nums text-white">
-                  {formatRupiah(totalAmount)}
-                </div>
-              </div>
-
-              {/* Payment Method Toggle */}
-              {platforms.length > 0 && (
-                <div role="group" aria-label="Sumber order" className="space-y-1.5">
-                  <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
-                    Sumber Order
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    <button
-                      type="button"
-                      aria-pressed={!isPlatformOrder}
-                      onClick={() => {
-                        setChannel("direct");
-                        setExternalRef("");
-                      }}
-                      className={`min-h-[36px] px-3 py-1.5 rounded-lg border text-xs font-semibold transition cursor-pointer ${
-                        !isPlatformOrder
-                          ? "bg-blue-50 border-blue-700 text-blue-800"
-                          : "bg-white border-slate-300 text-slate-700 hover:bg-slate-50"
-                      }`}
-                    >
-                      Langsung
-                    </button>
-                    {platforms.map((p) => (
-                      <button
-                        key={p.slug}
-                        type="button"
-                        aria-pressed={channel === p.slug}
-                        onClick={() => setChannel(p.slug)}
-                        className={`min-h-[36px] px-3 py-1.5 rounded-lg border text-xs font-semibold transition cursor-pointer ${
-                          channel === p.slug
-                            ? "bg-amber-50 border-amber-600 text-amber-900"
-                            : "bg-white border-slate-300 text-slate-700 hover:bg-slate-50"
-                        }`}
-                      >
-                        {p.name}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-
+            {/* Clean Pinned Footer — Page 2 (Ojol) & Page 3 (Walk-in) */}
+            <div className="px-5 py-4 border-t border-slate-200 bg-white space-y-3 shrink-0">
               {isPlatformOrder && activePlatform ? (
-                <div className="space-y-2">
-                  <div>
-                    <label htmlFor="pos-external-ref" className="sr-only">
-                      Nomor order {activePlatform.name}
-                    </label>
-                    <input
-                      id="pos-external-ref"
-                      type="text"
-                      maxLength={40}
-                      value={externalRef}
-                      onChange={(e) => setExternalRef(e.target.value)}
-                      placeholder={`No. order ${activePlatform.name} (opsional)`}
-                      className="w-full min-h-[42px] rounded-lg border border-slate-300 px-3.5 py-2 text-sm font-mono text-slate-900 placeholder:font-sans placeholder:text-slate-500 focus:border-blue-700"
-                    />
-                  </div>
-                  <div className="rounded-lg bg-amber-50 border border-amber-200 px-3.5 py-2.5 text-xs text-amber-950 space-y-1">
-                    <div className="flex items-center justify-between">
-                      <span className="font-semibold">
-                        Dibayar oleh {activePlatform.name}
+                <>
+                  <div className="space-y-1 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-600 font-medium">
+                        Pembayaran
                       </span>
-                      <span className="font-mono font-bold tabular-nums">
-                        {formatRupiah(totalAmount)}
+                      <span className="font-bold text-emerald-700">
+                        Lunas via {activePlatform.name}
                       </span>
                     </div>
                     {activePlatform.markupPct > 0 && (
-                      <div className="flex items-center justify-between text-amber-900/80">
+                      <div className="flex items-center justify-between gap-2 text-slate-500">
                         <span>
-                          Harga ojol (+{activePlatform.markupPct}%, bulatkan Rp 500)
+                          Harga ojol (+{activePlatform.markupPct}%, bulatkan Rp
+                          500)
                         </span>
-                        <span className="font-mono font-semibold tabular-nums">
-                          Aktif
-                        </span>
+                        <span className="font-mono font-semibold">Aktif</span>
                       </div>
                     )}
-                    {activePlatform.commissionPct > 0 && (
-                      <div className="flex items-center justify-between text-amber-900/80">
+                    {activePlatform.commissionPct > 0 && totalAmount > 0 && (
+                      <div className="flex items-center justify-between gap-2 text-slate-500">
                         <span>
-                          Estimasi bersih (komisi {activePlatform.commissionPct}%)
+                          Estimasi bersih (komisi {activePlatform.commissionPct}
+                          %)
                         </span>
-                        <span className="font-mono font-semibold tabular-nums">
+                        <span className="font-mono font-semibold tabular-nums text-slate-700">
                           {formatRupiah(
                             totalAmount -
                               computeCommission(
@@ -1530,156 +1575,61 @@ export function PosClient({
                       </div>
                     )}
                   </div>
-                </div>
-              ) : (
-              <>
-              <div
-                className="grid grid-cols-2 gap-2"
-                role="group"
-                aria-label="Metode pembayaran"
-              >
-                <button
-                  type="button"
-                  aria-pressed={paymentMethod === "cash"}
-                  onClick={() => setPaymentMethod("cash")}
-                  className={`min-h-[42px] flex items-center justify-center gap-2 py-2 px-3 rounded-lg border text-sm font-semibold transition cursor-pointer ${
-                    paymentMethod === "cash"
-                      ? "bg-blue-50 border-blue-700 text-blue-800"
-                      : "bg-white border-slate-300 text-slate-700 hover:bg-slate-50"
-                  }`}
-                >
-                  <Banknote className="w-4 h-4" aria-hidden="true" />
-                  <span>Tunai</span>
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={paymentMethod === "qris"}
-                  onClick={() => setPaymentMethod("qris")}
-                  className={`min-h-[42px] flex items-center justify-center gap-2 py-2 px-3 rounded-lg border text-sm font-semibold transition cursor-pointer ${
-                    paymentMethod === "qris"
-                      ? "bg-blue-50 border-blue-700 text-blue-800"
-                      : "bg-white border-slate-300 text-slate-700 hover:bg-slate-50"
-                  }`}
-                >
-                  <QrCode className="w-4 h-4" aria-hidden="true" />
-                  <span>QRIS</span>
-                </button>
-              </div>
-
-              {paymentMethod === "cash" ? (
-                <div className="space-y-2">
-                  <div className="relative">
-                    <label htmlFor="pos-cash-input" className="sr-only">
-                      Uang tunai diterima (Rupiah)
-                    </label>
-                    <span
-                      aria-hidden="true"
-                      className="text-sm font-bold text-slate-600 absolute left-3.5 top-1/2 -translate-y-1/2"
-                    >
-                      Rp
+                  <div className="flex items-baseline justify-between gap-2 pt-1">
+                    <span className="text-sm font-bold text-slate-900">
+                      Total ({totalItems} item)
                     </span>
-                    <input
-                      id="pos-cash-input"
-                      type="text"
-                      inputMode="numeric"
-                      value={cashInput}
-                      onChange={(e) => {
-                        const digits = e.target.value.replace(/[^0-9]/g, "");
-                        setCashInput(
-                          digits ? Number(digits).toLocaleString("id-ID") : ""
-                        );
-                      }}
-                      placeholder="Uang diterima..."
-                      className="w-full min-h-[42px] rounded-lg border border-slate-300 pl-10 pr-4 py-2 text-sm font-bold font-mono text-slate-900 placeholder:font-sans placeholder:font-normal placeholder:text-slate-500 tabular-nums focus:border-blue-700"
-                    />
+                    <span className="text-2xl font-extrabold font-mono tracking-tight tabular-nums text-slate-900">
+                      {formatRupiah(totalAmount)}
+                    </span>
                   </div>
-
-                  {/* Dynamic Valid Quick-Cash Buttons */}
-                  <div className="grid grid-cols-4 gap-1.5">
-                    <button
-                      type="button"
-                      disabled={totalAmount === 0}
-                      onClick={() =>
-                        setCashInput(
-                          totalAmount > 0
-                            ? totalAmount.toLocaleString("id-ID")
-                            : ""
-                        )
-                      }
-                      className={`min-h-[38px] py-1.5 px-2 rounded-lg text-xs font-bold transition ${
-                        totalAmount === 0
-                          ? "bg-slate-100 text-slate-600 cursor-not-allowed"
-                          : parsedCash === totalAmount
-                          ? "bg-blue-700 text-white cursor-pointer"
-                          : "bg-slate-100 hover:bg-slate-200 text-slate-800 cursor-pointer"
-                      }`}
-                    >
-                      Pas
-                    </button>
-                    {quickCashOptions.map((val) => {
-                      const isSelected = parsedCash === val;
-                      return (
-                        <button
-                          key={val}
-                          type="button"
-                          onClick={() =>
-                            setCashInput(val.toLocaleString("id-ID"))
-                          }
-                          className={`min-h-[38px] py-1.5 px-2 rounded-lg text-xs font-bold font-mono tabular-nums transition cursor-pointer ${
-                            isSelected
-                              ? "bg-blue-700 text-white"
-                              : "bg-slate-100 hover:bg-slate-200 text-slate-800"
-                          }`}
-                        >
-                          {val / 1000}rb
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {/* Live Change / Shortage Readout */}
-                  {totalAmount > 0 && parsedCash > 0 && (
-                    <div
-                      className={`flex items-center justify-between px-3.5 py-2 rounded-lg text-xs font-bold border ${
-                        changeAmount >= 0
-                          ? "bg-emerald-50 text-emerald-900 border-emerald-200"
-                          : "bg-red-50 text-red-800 border-red-200"
-                      }`}
-                    >
-                      <span>
-                        {changeAmount >= 0 ? "Kembalian" : "Uang Kurang"}
-                      </span>
-                      <span className="text-sm font-mono tabular-nums">
-                        {formatRupiah(Math.abs(changeAmount))}
-                      </span>
-                    </div>
-                  )}
-                </div>
+                  <button
+                    type="button"
+                    disabled={submitting || cartEntries.length === 0}
+                    onClick={() => handleCheckout()}
+                    className={`w-full min-h-[48px] py-3 px-4 rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition ${
+                      !submitting && cartEntries.length > 0
+                        ? "bg-amber-600 hover:bg-amber-700 active:bg-amber-800 text-white cursor-pointer"
+                        : "bg-slate-200 text-slate-500 cursor-not-allowed"
+                    }`}
+                  >
+                    <Printer className="w-4 h-4" aria-hidden="true" />
+                    <span>
+                      {submitting
+                        ? "Menyimpan..."
+                        : cartEntries.length === 0
+                        ? "Pilih Menu Dulu"
+                        : "Simpan & cetak struk"}
+                    </span>
+                  </button>
+                </>
               ) : (
-                <div className="rounded-lg bg-slate-50 border border-slate-200 px-3.5 py-2.5 text-xs text-slate-700 flex items-center justify-between">
-                  <span>Pastikan pembayaran QRIS sudah masuk</span>
-                  <span className="font-mono font-bold text-slate-900 tabular-nums">
-                    {formatRupiah(totalAmount)}
-                  </span>
-                </div>
+                <>
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="text-sm font-semibold text-slate-600">
+                      Total ({totalItems} item)
+                    </span>
+                    <span className="text-2xl font-extrabold font-mono tracking-tight tabular-nums text-slate-900">
+                      {formatRupiah(totalAmount)}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={submitting || cartEntries.length === 0}
+                    onClick={() => setShowPaymentModal(true)}
+                    className={`w-full min-h-[48px] py-3 px-4 rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition ${
+                      !submitting && cartEntries.length > 0
+                        ? "bg-blue-700 hover:bg-blue-800 active:bg-blue-900 text-white cursor-pointer"
+                        : "bg-slate-200 text-slate-500 cursor-not-allowed"
+                    }`}
+                  >
+                    <span>
+                      {cartEntries.length === 0 ? "Pilih Menu Dulu" : "Bayar"}
+                    </span>
+                  </button>
+                </>
               )}
-              </>
-              )}
-
-              {/* Primary Checkout CTA — High Contrast Cobalt, Clear Disabled State */}
-              <button
-                type="submit"
-                disabled={!canCheckout}
-                className={`w-full min-h-[48px] py-3 px-4 rounded-lg font-bold text-sm flex items-center justify-center gap-2 transition ${
-                  canCheckout
-                    ? "bg-blue-700 hover:bg-blue-800 active:bg-blue-900 text-white cursor-pointer"
-                    : "bg-slate-200 text-slate-600 cursor-not-allowed"
-                }`}
-              >
-                <Printer className="w-4 h-4" aria-hidden="true" />
-                <span>{checkoutButtonLabel}</span>
-              </button>
-            </form>
+            </div>
           </aside>
         </main>
       ) : (
@@ -1823,7 +1773,11 @@ export function PosClient({
 
                       <div className="text-xs text-slate-600">
                         {order.items
-                          .map((i) => `${i.quantity}× ${i.menuName}`)
+                          .map((i) =>
+                            i.notes
+                              ? `${i.quantity}× ${i.menuName} (${i.notes})`
+                              : `${i.quantity}× ${i.menuName}`
+                          )
                           .join(" • ")}
                       </div>
 
@@ -1937,6 +1891,55 @@ export function PosClient({
           </a>
         </div>
       )}
+
+      {/* Per-Item Note Modal */}
+      <ItemNoteModal
+        open={noteModalMenu !== null}
+        menuName={noteModalMenu?.name ?? ""}
+        initialChips={
+          noteModalMenu ? itemNotes[noteModalMenu.id]?.chips ?? [] : []
+        }
+        initialCustomNote={
+          noteModalMenu ? itemNotes[noteModalMenu.id]?.custom ?? "" : ""
+        }
+        quickNotes={quickNotes}
+        savingQuickNotes={savingQuickNotes}
+        onPersistQuickNotes={persistQuickNotes}
+        onResetQuickNotes={() => persistQuickNotes(DEFAULT_QUICK_NOTE_CHIPS)}
+        onClose={() => setNoteModalMenu(null)}
+        onSave={(chips, custom) => {
+          if (!noteModalMenu) return;
+          setItemNotes((prev) => ({
+            ...prev,
+            [noteModalMenu.id]: { chips, custom },
+          }));
+          setNoteModalMenu(null);
+        }}
+      />
+
+      {/* Walk-in Payment Modal (Tunai / QRIS) */}
+      <PaymentModal
+        open={showPaymentModal}
+        totalItems={totalItems}
+        totalAmount={totalAmount}
+        diningLabel={diningMode === "takeaway" ? "Bungkus" : "Makan Sini"}
+        paymentMethod={paymentMethod}
+        onChangePaymentMethod={(m) => setPaymentMethod(m)}
+        cashInput={cashInput}
+        onChangeCashInput={setCashInput}
+        parsedCash={parsedCash}
+        changeAmount={changeAmount}
+        quickCashOptions={quickCashOptions}
+        cartEntries={cartEntries.map(({ menu, quantity }) => ({
+          menu,
+          quantity,
+          unitPrice: computeChannelPrice(menu.price, activeMarkupPct),
+        }))}
+        qrisImage={settings.qrisImage ?? ""}
+        submitting={submitting}
+        onClose={() => setShowPaymentModal(false)}
+        onConfirm={() => handleCheckout()}
+      />
 
       {/* Receipt Modal */}
       <ReceiptModal

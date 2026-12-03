@@ -390,7 +390,11 @@ export function OrdersSection({
 
                   <div className="text-xs text-slate-700">
                     {order.items
-                      .map((i) => `${i.quantity}× ${i.menuName}`)
+                      .map((i) =>
+                        i.notes
+                          ? `${i.quantity}× ${i.menuName} (${i.notes})`
+                          : `${i.quantity}× ${i.menuName}`
+                      )
                       .join(" • ")}
                   </div>
 
