@@ -13,6 +13,52 @@ import type {
 } from "./types";
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const IMAGE_DATA_URL_RE =
+  /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/;
+
+export function validateImageDataUrl(raw: unknown, label: string): string {
+  if (typeof raw !== "string") {
+    throw new AppError(`Format ${label} tidak valid`, 400);
+  }
+  const value = raw.trim();
+  if (value.length > 500_000) {
+    throw new AppError(`Ukuran ${label} terlalu besar (maksimal ~350KB)`, 400);
+  }
+  if (value && !IMAGE_DATA_URL_RE.test(value)) {
+    throw new AppError(
+      `${label} harus berupa gambar PNG, JPEG, atau WebP`,
+      400
+    );
+  }
+  return value;
+}
+
+export function validateQuickNotes(raw: unknown): string[] {
+  if (!Array.isArray(raw)) {
+    throw new AppError("Daftar catatan cepat harus berupa array", 400);
+  }
+  if (raw.length > 12) {
+    throw new AppError("Maksimal 12 catatan cepat", 400);
+  }
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== "string") {
+      throw new AppError("Setiap catatan cepat harus berupa teks", 400);
+    }
+    const trimmed = item.trim();
+    if (!trimmed) continue;
+    if (trimmed.length > 30) {
+      throw new AppError("Setiap catatan cepat maksimal 30 karakter", 400);
+    }
+    const lower = trimmed.toLowerCase();
+    if (!seen.has(lower)) {
+      seen.add(lower);
+      result.push(trimmed);
+    }
+  }
+  return result;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -155,6 +201,11 @@ export function validateCreateMenuInput(
     throw new AppError("Urutan menu tidak valid", 400);
   }
 
+  const imageUrl =
+    body.imageUrl !== undefined
+      ? validateImageDataUrl(body.imageUrl, "Foto menu")
+      : undefined;
+
   return {
     name,
     category,
@@ -162,6 +213,7 @@ export function validateCreateMenuInput(
     trackStock,
     stock: Math.trunc(stock),
     sortOrder: sortOrder !== undefined ? Math.trunc(sortOrder) : undefined,
+    imageUrl,
   };
 }
 
@@ -200,6 +252,9 @@ export function validateUpdateMenuInput(
       throw new AppError("Urutan menu tidak valid", 400);
     }
     out.sortOrder = Math.trunc(sortOrder);
+  }
+  if (body.imageUrl !== undefined) {
+    out.imageUrl = validateImageDataUrl(body.imageUrl, "Foto menu");
   }
   return out;
 }
@@ -308,20 +363,10 @@ export function validateUpdateSettingsInput(
     out.receiptFooter = body.receiptFooter.trim();
   }
   if (body.storeLogo !== undefined) {
-    if (typeof body.storeLogo !== "string") {
-      throw new AppError("Format logo tidak valid", 400);
-    }
-    const logo = body.storeLogo.trim();
-    if (logo.length > 500_000) {
-      throw new AppError("Ukuran logo terlalu besar (maksimal ~350KB)", 400);
-    }
-    if (
-      logo &&
-      !/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/.test(logo)
-    ) {
-      throw new AppError("Logo harus berupa gambar PNG, JPEG, atau WebP", 400);
-    }
-    out.storeLogo = logo;
+    out.storeLogo = validateImageDataUrl(body.storeLogo, "Logo toko");
+  }
+  if (body.quickNotes !== undefined) {
+    out.quickNotes = validateQuickNotes(body.quickNotes);
   }
   return out;
 }

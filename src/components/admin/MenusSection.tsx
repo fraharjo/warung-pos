@@ -12,8 +12,10 @@ import {
   ArrowUp,
   ArrowDown,
   GripVertical,
+  ImagePlus,
 } from "lucide-react";
 import { CATEGORY_LABELS, formatRupiah } from "@/lib/format";
+import { resizeImageFileToDataUrl } from "@/lib/image-client";
 import type { CategoryItem, Menu, MenuCategory } from "@/lib/types";
 import { ConfirmModal } from "../ConfirmModal";
 
@@ -73,6 +75,7 @@ export function MenusSection({
   const [newPrice, setNewPrice] = useState("");
   const [newTrackStock, setNewTrackStock] = useState(false);
   const [newStock, setNewStock] = useState("0");
+  const [newImageUrl, setNewImageUrl] = useState("");
   const [addErrors, setAddErrors] = useState<AddMenuErrors>({});
   const [saving, setSaving] = useState(false);
 
@@ -82,6 +85,7 @@ export function MenusSection({
   const [editCategory, setEditCategory] = useState<MenuCategory>("makanan");
   const [editPrice, setEditPrice] = useState("");
   const [editTrackStock, setEditTrackStock] = useState(false);
+  const [editImageUrl, setEditImageUrl] = useState("");
 
   // Accessible Delete Menu Modal state
   const [deleteTarget, setDeleteTarget] = useState<Menu | null>(null);
@@ -331,6 +335,36 @@ export function MenusSection({
     }
   }
 
+  async function handleMenuImageFile(
+    e: React.ChangeEvent<HTMLInputElement>,
+    onResult: (dataUrl: string) => void
+  ) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      onNotify("error", "Pilih file gambar (PNG, JPG, atau WebP)");
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      onNotify("error", "Ukuran file gambar maksimal 5MB");
+      return;
+    }
+    try {
+      const dataUrl = await resizeImageFileToDataUrl(file, {
+        maxDim: 640,
+        mimeType: "image/jpeg",
+        quality: 0.78,
+      });
+      onResult(dataUrl);
+    } catch (err) {
+      onNotify(
+        "error",
+        err instanceof Error ? err.message : "Gagal memproses foto menu"
+      );
+    }
+  }
+
   async function handleAdd(e: React.FormEvent) {
     e.preventDefault();
     const errors: AddMenuErrors = {};
@@ -390,6 +424,7 @@ export function MenusSection({
           price: parsedPrice,
           trackStock: newTrackStock,
           stock: newTrackStock ? Number(newStock) : 0,
+          imageUrl: newImageUrl,
         }),
       });
       const data = await res.json();
@@ -402,6 +437,7 @@ export function MenusSection({
       setNewPrice("");
       setNewTrackStock(false);
       setNewStock("0");
+      setNewImageUrl("");
       setAddErrors({});
       setShowAdd(false);
       await reloadMenus();
@@ -418,6 +454,7 @@ export function MenusSection({
     setEditCategory(menu.category);
     setEditPrice(String(menu.price));
     setEditTrackStock(menu.trackStock);
+    setEditImageUrl(menu.imageUrl ?? "");
   }
 
   async function saveEdit(id: number) {
@@ -471,6 +508,7 @@ export function MenusSection({
           category: editCategory,
           price: parsedPrice,
           trackStock: editTrackStock,
+          imageUrl: editImageUrl,
         }),
       });
       const data = await res.json();
@@ -823,6 +861,46 @@ export function MenusSection({
             </div>
           )}
 
+          <div className="flex flex-wrap items-center gap-3 pt-1">
+            {newImageUrl ? (
+              <img
+                src={newImageUrl}
+                alt="Preview foto menu"
+                className="w-14 h-14 rounded-lg object-cover border border-slate-200 shrink-0"
+              />
+            ) : (
+              <div className="w-14 h-14 rounded-lg border border-dashed border-slate-300 bg-slate-50 flex items-center justify-center text-slate-400 shrink-0">
+                <ImagePlus className="w-5 h-5" aria-hidden="true" />
+              </div>
+            )}
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-800 cursor-pointer transition">
+                  <ImagePlus className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{newImageUrl ? "Ganti Foto" : "Upload Foto Menu"}</span>
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    onChange={(e) => handleMenuImageFile(e, setNewImageUrl)}
+                    className="sr-only"
+                  />
+                </label>
+                {newImageUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setNewImageUrl("")}
+                    className="min-h-[36px] px-2.5 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-semibold text-red-700 cursor-pointer transition"
+                  >
+                    Hapus Foto
+                  </button>
+                )}
+              </div>
+              <p className="text-[11px] text-slate-500">
+                Opsional — tampil sebagai background kartu menu di layar kasir.
+              </p>
+            </div>
+          </div>
+
           <div className="flex justify-end gap-2">
             <button
               type="button"
@@ -1050,6 +1128,38 @@ export function MenusSection({
                         />
                       </div>
                     </div>
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      {editImageUrl ? (
+                        <img
+                          src={editImageUrl}
+                          alt={`Foto ${editName}`}
+                          className="w-11 h-11 rounded-lg object-cover border border-slate-200 shrink-0"
+                        />
+                      ) : (
+                        <div className="w-11 h-11 rounded-lg border border-dashed border-slate-300 bg-slate-50 flex items-center justify-center text-slate-400 shrink-0">
+                          <ImagePlus className="w-4 h-4" aria-hidden="true" />
+                        </div>
+                      )}
+                      <label className="min-h-[36px] inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800 cursor-pointer">
+                        <ImagePlus className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>{editImageUrl ? "Ganti Foto" : "Tambah Foto"}</span>
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp"
+                          onChange={(e) => handleMenuImageFile(e, setEditImageUrl)}
+                          className="sr-only"
+                        />
+                      </label>
+                      {editImageUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setEditImageUrl("")}
+                          className="min-h-[36px] px-2.5 py-1.5 rounded-lg border border-red-200 bg-red-50 text-xs font-semibold text-red-700 cursor-pointer"
+                        >
+                          Hapus Foto
+                        </button>
+                      )}
+                    </div>
                     <label className="flex items-center gap-2 text-xs font-semibold text-slate-800">
                       <input
                         type="checkbox"
@@ -1080,29 +1190,38 @@ export function MenusSection({
                 ) : (
                   <>
                     <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div
-                          className={`font-bold text-sm break-words [overflow-wrap:anywhere] ${
-                            menu.isActive
-                              ? "text-slate-900"
-                              : "text-slate-500 line-through"
-                          }`}
-                        >
-                          {menu.name}
-                        </div>
-                        <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
-                          <span className="inline-flex items-center text-xs font-semibold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 whitespace-nowrap">
-                            {getCategoryLabel(menu.category)}
-                          </span>
-                          {menu.trackStock ? (
-                            <span className="inline-flex items-center text-xs font-mono font-semibold px-2 py-0.5 rounded-md bg-blue-50 text-blue-900 whitespace-nowrap">
-                              Stok: {menu.stock} porsi
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        {menu.imageUrl && (
+                          <img
+                            src={menu.imageUrl}
+                            alt={menu.name}
+                            className="w-11 h-11 rounded-lg object-cover border border-slate-200 shrink-0"
+                          />
+                        )}
+                        <div className="min-w-0">
+                          <div
+                            className={`font-bold text-sm break-words [overflow-wrap:anywhere] ${
+                              menu.isActive
+                                ? "text-slate-900"
+                                : "text-slate-500 line-through"
+                            }`}
+                          >
+                            {menu.name}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                            <span className="inline-flex items-center text-xs font-semibold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 whitespace-nowrap">
+                              {getCategoryLabel(menu.category)}
                             </span>
-                          ) : (
-                            <span className="text-xs text-slate-600">
-                              Tanpa lacak stok
-                            </span>
-                          )}
+                            {menu.trackStock ? (
+                              <span className="inline-flex items-center text-xs font-mono font-semibold px-2 py-0.5 rounded-md bg-blue-50 text-blue-900 whitespace-nowrap">
+                                Stok: {menu.stock} porsi
+                              </span>
+                            ) : (
+                              <span className="text-xs text-slate-600">
+                                Tanpa lacak stok
+                              </span>
+                            )}
+                          </div>
                         </div>
                       </div>
                       <div className="font-mono font-bold text-base text-slate-900 tabular-nums shrink-0">
@@ -1286,27 +1405,68 @@ export function MenusSection({
                         </div>
                       </td>
                     )}
-                    <td className="px-5 py-3.5 max-w-[260px]">
+                    <td className="px-5 py-3.5 max-w-[280px]">
                       {isEditing ? (
-                        <input
-                          type="text"
-                          aria-label="Edit nama menu"
-                          maxLength={MAX_MENU_NAME_LENGTH}
-                          value={editName}
-                          onChange={(e) => setEditName(e.target.value)}
-                          onKeyDown={(e) => handleEditKeyDown(e, menu.id)}
-                          className="w-full rounded-lg border border-blue-700 px-2.5 py-1.5 text-sm font-semibold text-slate-900"
-                        />
+                        <div className="space-y-2">
+                          <input
+                            type="text"
+                            aria-label="Edit nama menu"
+                            maxLength={MAX_MENU_NAME_LENGTH}
+                            value={editName}
+                            onChange={(e) => setEditName(e.target.value)}
+                            onKeyDown={(e) => handleEditKeyDown(e, menu.id)}
+                            className="w-full rounded-lg border border-blue-700 px-2.5 py-1.5 text-sm font-semibold text-slate-900"
+                          />
+                          <div className="flex items-center gap-2">
+                            {editImageUrl && (
+                              <img
+                                src={editImageUrl}
+                                alt={`Foto ${editName}`}
+                                className="w-8 h-8 rounded object-cover border border-slate-200 shrink-0"
+                              />
+                            )}
+                            <label className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-300 bg-white hover:bg-slate-50 text-[11px] font-semibold text-slate-700 cursor-pointer">
+                              <ImagePlus className="w-3 h-3" aria-hidden="true" />
+                              <span>{editImageUrl ? "Ganti Foto" : "Foto"}</span>
+                              <input
+                                type="file"
+                                accept="image/png,image/jpeg,image/webp"
+                                onChange={(e) =>
+                                  handleMenuImageFile(e, setEditImageUrl)
+                                }
+                                className="sr-only"
+                              />
+                            </label>
+                            {editImageUrl && (
+                              <button
+                                type="button"
+                                onClick={() => setEditImageUrl("")}
+                                className="px-2 py-1 rounded border border-red-200 bg-red-50 hover:bg-red-100 text-[11px] font-semibold text-red-700 cursor-pointer"
+                              >
+                                Hapus
+                              </button>
+                            )}
+                          </div>
+                        </div>
                       ) : (
-                        <span
-                          className={`block font-semibold break-words [overflow-wrap:anywhere] ${
-                            menu.isActive
-                              ? "text-slate-900"
-                              : "text-slate-500 line-through"
-                          }`}
-                        >
-                          {menu.name}
-                        </span>
+                        <div className="flex items-center gap-2.5">
+                          {menu.imageUrl && (
+                            <img
+                              src={menu.imageUrl}
+                              alt={menu.name}
+                              className="w-9 h-9 rounded-lg object-cover border border-slate-200 shrink-0"
+                            />
+                          )}
+                          <span
+                            className={`block font-semibold break-words [overflow-wrap:anywhere] ${
+                              menu.isActive
+                                ? "text-slate-900"
+                                : "text-slate-500 line-through"
+                            }`}
+                          >
+                            {menu.name}
+                          </span>
+                        </div>
                       )}
                     </td>
 

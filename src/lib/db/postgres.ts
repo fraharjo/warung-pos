@@ -30,11 +30,29 @@ import type { DatabaseAdapter, RateLimitResult } from "./interface";
 import {
   DEFAULT_CATEGORIES,
   DEFAULT_MENUS,
+  DEFAULT_QUICK_NOTES,
   DEFAULT_STORE_SETTINGS,
 } from "./seed";
 
 function isLocalPostgres(url: string): boolean {
   return url.includes("localhost") || url.includes("127.0.0.1");
+}
+
+function parseQuickNotes(raw: unknown): string[] {
+  if (typeof raw !== "string" || !raw.trim()) {
+    return [...DEFAULT_QUICK_NOTES];
+  }
+  try {
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return parsed
+        .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+        .map((v) => v.trim());
+    }
+  } catch {
+    // Fallback to default
+  }
+  return [...DEFAULT_QUICK_NOTES];
 }
 
 function mapMenuRow(row: Record<string, unknown>): Menu {
@@ -47,6 +65,7 @@ function mapMenuRow(row: Record<string, unknown>): Menu {
     stock: Number(row.stock),
     isActive: Boolean(row.is_active),
     sortOrder: Number(row.sort_order),
+    imageUrl: row.image_url ? String(row.image_url) : "",
     createdAt: new Date(String(row.created_at)).toISOString(),
   };
 }
@@ -62,7 +81,7 @@ function mapUserRow(row: Record<string, unknown>): User {
 }
 
 export class PostgresDatabase implements DatabaseAdapter {
-  readonly adapterVersion = 8;
+  readonly adapterVersion = 9;
   private pool: Pool;
   private initPromise: Promise<void> | null = null;
 
@@ -170,6 +189,8 @@ export class PostgresDatabase implements DatabaseAdapter {
         );
 
         ALTER TABLE store_settings ADD COLUMN IF NOT EXISTS store_logo TEXT NOT NULL DEFAULT '';
+        ALTER TABLE store_settings ADD COLUMN IF NOT EXISTS quick_notes TEXT NOT NULL DEFAULT '';
+        ALTER TABLE menus ADD COLUMN IF NOT EXISTS image_url TEXT NOT NULL DEFAULT '';
         ALTER TABLE users ADD COLUMN IF NOT EXISTS password_changed_at TIMESTAMPTZ;
 
         CREATE TABLE IF NOT EXISTS rate_limits (
@@ -540,9 +561,17 @@ export class PostgresDatabase implements DatabaseAdapter {
       const sortOrder = input.sortOrder ?? Number(countRes.rows[0].count) + 1;
 
       const res = await client.query(
-        `INSERT INTO menus (name, category, price, track_stock, stock, sort_order)
-         VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
-        [name, input.category, Math.round(input.price), Boolean(input.trackStock), initialStock, sortOrder]
+        `INSERT INTO menus (name, category, price, track_stock, stock, sort_order, image_url)
+         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+        [
+          name,
+          input.category,
+          Math.round(input.price),
+          Boolean(input.trackStock),
+          initialStock,
+          sortOrder,
+          input.imageUrl ?? "",
+        ]
       );
       const menu = mapMenuRow(res.rows[0]);
 
@@ -593,8 +622,8 @@ export class PostgresDatabase implements DatabaseAdapter {
 
       const res = await client.query(
         `UPDATE menus
-         SET name = $1, category = $2, price = $3, track_stock = $4, is_active = $5, sort_order = $6
-         WHERE id = $7 RETURNING *`,
+         SET name = $1, category = $2, price = $3, track_stock = $4, is_active = $5, sort_order = $6, image_url = $7
+         WHERE id = $8 RETURNING *`,
         [
           nextName,
           input.category ?? cur.category,
@@ -602,6 +631,7 @@ export class PostgresDatabase implements DatabaseAdapter {
           input.trackStock ?? cur.trackStock,
           input.isActive ?? cur.isActive,
           input.sortOrder ?? cur.sortOrder,
+          input.imageUrl !== undefined ? input.imageUrl : cur.imageUrl ?? "",
           id,
         ]
       );
@@ -1114,6 +1144,7 @@ export class PostgresDatabase implements DatabaseAdapter {
       storePhone: String(r.store_phone),
       receiptFooter: String(r.receipt_footer),
       storeLogo: r.store_logo ? String(r.store_logo) : "",
+      quickNotes: parseQuickNotes(r.quick_notes),
     };
   }
 
@@ -1142,11 +1173,13 @@ export class PostgresDatabase implements DatabaseAdapter {
           : cur.receiptFooter,
       storeLogo:
         settings.storeLogo !== undefined ? settings.storeLogo : cur.storeLogo,
+      quickNotes:
+        settings.quickNotes !== undefined ? settings.quickNotes : cur.quickNotes,
     };
 
     await this.pool.query(
       `UPDATE store_settings
-       SET store_name = $1, store_address = $2, store_phone = $3, receipt_footer = $4, store_logo = $5
+       SET store_name = $1, store_address = $2, store_phone = $3, receipt_footer = $4, store_logo = $5, quick_notes = $6
        WHERE id = 1`,
       [
         next.storeName,
@@ -1154,6 +1187,7 @@ export class PostgresDatabase implements DatabaseAdapter {
         next.storePhone,
         next.receiptFooter,
         next.storeLogo,
+        JSON.stringify(next.quickNotes),
       ]
     );
     return next;
@@ -1203,6 +1237,10 @@ export class PostgresDatabase implements DatabaseAdapter {
           "Kasir 1",
           hashPassword("kasir123"),
         ]
+      );
+      await client.query(
+        "UPDATE store_settings SET quick_notes = $1 WHERE id = 1",
+        [JSON.stringify(DEFAULT_QUICK_NOTES)]
       );
     });
   }

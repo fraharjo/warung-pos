@@ -43,6 +43,7 @@ export interface Menu {
   stock: number;
   isActive: boolean;
   sortOrder: number;
+  imageUrl?: string;
   createdAt: string;
 }
 
@@ -94,6 +95,7 @@ export interface StoreSettings {
   storePhone: string;
   receiptFooter: string;
   storeLogo: string;
+  quickNotes: string[];
 }
 
 export interface MenuSalesSummary {
@@ -144,6 +146,7 @@ export interface CreateMenuInput {
   trackStock: boolean;
   stock?: number;
   sortOrder?: number;
+  imageUrl?: string;
 }
 
 export interface UpdateMenuInput {
@@ -153,6 +156,7 @@ export interface UpdateMenuInput {
   trackStock?: boolean;
   isActive?: boolean;
   sortOrder?: number;
+  imageUrl?: string;
 }
 
 export interface AdjustStockInput {

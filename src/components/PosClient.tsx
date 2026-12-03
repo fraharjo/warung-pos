@@ -23,6 +23,7 @@ import {
   ChevronLeft,
   ChevronRight,
   RotateCcw,
+  SlidersHorizontal,
 } from "lucide-react";
 import {
   CATEGORY_LABELS,
@@ -68,12 +69,12 @@ interface DraftSnapshot {
 
 const DRAFT_STORAGE_KEY = "warung_pos_draft_v1";
 
-const QUICK_NOTE_CHIPS = [
+const DEFAULT_QUICK_NOTE_CHIPS = [
   "Pedas",
   "Tidak Pedas",
   "Pisah Kuah/Sambal",
   "Kurangi Es",
-] as const;
+];
 
 const HISTORY_PAGE_SIZE_OPTIONS = [10, 20, 50] as const;
 
@@ -154,6 +155,14 @@ export function PosClient({
   // Cart & Warung Order state
   const [cart, setCart] = useState<Record<number, number>>({});
   const [diningMode, setDiningMode] = useState<DiningMode>("dine_in");
+  const [quickNotes, setQuickNotes] = useState<string[]>(
+    settings.quickNotes && settings.quickNotes.length > 0
+      ? settings.quickNotes
+      : DEFAULT_QUICK_NOTE_CHIPS
+  );
+  const [editingQuickNotes, setEditingQuickNotes] = useState(false);
+  const [newQuickNoteInput, setNewQuickNoteInput] = useState("");
+  const [savingQuickNotes, setSavingQuickNotes] = useState(false);
   const [selectedChips, setSelectedChips] = useState<string[]>([]);
   const [customerName, setCustomerName] = useState("");
   const [notes, setNotes] = useState("");
@@ -463,6 +472,47 @@ export function PosClient({
     setSelectedChips((prev) =>
       prev.includes(chip) ? prev.filter((c) => c !== chip) : [...prev, chip]
     );
+  }
+
+  async function persistQuickNotes(nextNotes: string[]) {
+    setSavingQuickNotes(true);
+    try {
+      const res = await fetch("/api/settings/quick-notes", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ quickNotes: nextNotes }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast("error", data.error || "Gagal menyimpan catatan cepat");
+        return;
+      }
+      setQuickNotes(data.quickNotes);
+    } catch {
+      showToast("error", "Koneksi gagal saat menyimpan catatan cepat");
+    } finally {
+      setSavingQuickNotes(false);
+    }
+  }
+
+  async function handleAddQuickNote() {
+    const trimmed = newQuickNoteInput.trim();
+    if (!trimmed) return;
+    if (trimmed.length > 30) {
+      showToast("error", "Catatan cepat maksimal 30 karakter");
+      return;
+    }
+    if (quickNotes.some((n) => n.toLowerCase() === trimmed.toLowerCase())) {
+      showToast("error", `Catatan "${trimmed}" sudah ada`);
+      return;
+    }
+    if (quickNotes.length >= 12) {
+      showToast("error", "Maksimal 12 catatan cepat");
+      return;
+    }
+    const next = [...quickNotes, trimmed];
+    setNewQuickNoteInput("");
+    await persistQuickNotes(next);
   }
 
   function resetDraftState() {
@@ -888,6 +938,7 @@ export function PosClient({
                     remaining !== null && remaining > 0 && remaining <= 5;
                   const atMaxStock = menu.trackStock && qtyInCart >= menu.stock;
                   const tag = getMenuTag(menu, categoryMap);
+                  const hasPhoto = Boolean(menu.imageUrl);
 
                   return (
                     <button
@@ -895,42 +946,87 @@ export function PosClient({
                       type="button"
                       disabled={outOfStock}
                       onClick={() => addToCart(menu)}
-                      className={`group relative text-left rounded-xl p-4 border transition flex flex-col justify-between min-h-[148px] lg:min-h-[176px] ${
+                      className={`group relative overflow-hidden text-left rounded-xl p-4 border transition flex flex-col justify-between min-h-[148px] lg:min-h-[176px] ${
                         outOfStock
-                          ? "bg-slate-100 border-dashed border-slate-300 text-slate-600 cursor-not-allowed"
+                          ? hasPhoto
+                            ? "bg-slate-900 border-dashed border-slate-400 text-white cursor-not-allowed"
+                            : "bg-slate-100 border-dashed border-slate-300 text-slate-600 cursor-not-allowed"
                           : qtyInCart > 0
-                          ? "bg-blue-50/60 border-2 border-blue-700 cursor-pointer active:scale-[0.985]"
+                          ? hasPhoto
+                            ? "bg-slate-900 border-2 border-blue-600 ring-2 ring-blue-500/30 cursor-pointer active:scale-[0.985]"
+                            : "bg-blue-50/60 border-2 border-blue-700 cursor-pointer active:scale-[0.985]"
+                          : hasPhoto
+                          ? "bg-slate-900 border-slate-300 hover:border-blue-600 cursor-pointer active:scale-[0.985]"
                           : "bg-white border-slate-200 hover:border-blue-700 cursor-pointer active:scale-[0.985]"
                       }`}
                     >
-                      <div>
+                      {hasPhoto && (
+                        <>
+                          <img
+                            src={menu.imageUrl}
+                            alt=""
+                            aria-hidden="true"
+                            className={`absolute inset-0 w-full h-full object-cover transition-transform duration-300 ${
+                              outOfStock
+                                ? "grayscale opacity-55"
+                                : "group-hover:scale-105"
+                            }`}
+                          />
+                          <div
+                            aria-hidden="true"
+                            className={`absolute inset-0 ${
+                              outOfStock
+                                ? "bg-slate-950/70"
+                                : qtyInCart > 0
+                                ? "bg-gradient-to-t from-slate-950/90 via-slate-950/60 to-blue-950/45"
+                                : "bg-gradient-to-t from-slate-950/90 via-slate-950/55 to-slate-950/35"
+                            }`}
+                          />
+                        </>
+                      )}
+
+                      <div className="relative z-10">
                         {/* Top Tag + In-Bounds Quantity Pill */}
                         <div className="flex items-center justify-between gap-2 mb-3">
                           <span
-                            className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[11px] font-bold tracking-wide whitespace-nowrap ${tag.className}`}
+                            className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[11px] font-bold tracking-wide whitespace-nowrap ${
+                              hasPhoto ? `${tag.className} shadow-sm` : tag.className
+                            }`}
                           >
                             {tag.label}
                           </span>
 
                           {qtyInCart > 0 ? (
-                            <span className="inline-flex items-center justify-center min-w-[28px] h-6 px-2 rounded-md bg-blue-700 text-white text-xs font-bold font-mono tabular-nums">
+                            <span className="inline-flex items-center justify-center min-w-[28px] h-6 px-2 rounded-md bg-blue-700 text-white text-xs font-bold font-mono tabular-nums shadow-sm">
                               {qtyInCart}×
                             </span>
                           ) : outOfStock ? (
-                            <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-red-100 text-red-800 text-[11px] font-bold whitespace-nowrap">
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-red-100 text-red-800 text-[11px] font-bold whitespace-nowrap shadow-sm">
                               HABIS
                             </span>
                           ) : null}
                         </div>
 
-                        <h2 className="font-bold text-slate-900 text-sm sm:text-base leading-snug">
+                        <h2
+                          className={`font-bold text-sm sm:text-base leading-snug ${
+                            hasPhoto
+                              ? "text-white drop-shadow-sm"
+                              : "text-slate-900"
+                          }`}
+                        >
                           {menu.name}
                         </h2>
 
                         {menu.trackStock && !outOfStock && remaining !== null && (
                           <p
                             className={`text-xs font-semibold mt-1 tabular-nums ${
-                              remaining === 0
+                              hasPhoto
+                                ? remaining === 0
+                                  ? "text-red-300"
+                                  : lowStock
+                                  ? "text-amber-300"
+                                  : "text-emerald-300"
+                                : remaining === 0
                                 ? "text-red-700"
                                 : lowStock
                                 ? "text-amber-800"
@@ -946,8 +1042,18 @@ export function PosClient({
                         )}
                       </div>
 
-                      <div className="mt-3 pt-2.5 border-t border-slate-200/80 flex items-center justify-between gap-2">
-                        <span className="font-mono font-bold text-slate-900 text-sm sm:text-base tabular-nums">
+                      <div
+                        className={`relative z-10 mt-3 pt-2.5 border-t flex items-center justify-between gap-2 ${
+                          hasPhoto ? "border-white/20" : "border-slate-200/80"
+                        }`}
+                      >
+                        <span
+                          className={`font-mono font-bold text-sm sm:text-base tabular-nums ${
+                            hasPhoto
+                              ? "text-white drop-shadow-sm"
+                              : "text-slate-900"
+                          }`}
+                        >
                           {formatRupiah(menu.price)}
                         </span>
                         {!outOfStock && (
@@ -957,7 +1063,9 @@ export function PosClient({
                               atMaxStock
                                 ? "bg-slate-200 text-slate-500"
                                 : qtyInCart > 0
-                                ? "bg-blue-700 text-white"
+                                ? "bg-blue-700 text-white shadow-sm"
+                                : hasPhoto
+                                ? "bg-white/90 text-slate-900 group-hover:bg-blue-700 group-hover:text-white shadow-sm"
                                 : "bg-slate-100 text-slate-800 group-hover:bg-blue-700 group-hover:text-white"
                             }`}
                           >
@@ -1106,7 +1214,7 @@ export function PosClient({
             {/* Quick Warung Modifiers + Collapsible Optional Customer/Notes */}
             <div className="px-5 py-2.5 border-t border-slate-200 bg-slate-50 space-y-2 shrink-0">
               <div className="flex flex-wrap items-center gap-1.5">
-                {QUICK_NOTE_CHIPS.map((chip) => {
+                {quickNotes.map((chip) => {
                   const active = selectedChips.includes(chip);
                   return (
                     <button
@@ -1126,6 +1234,20 @@ export function PosClient({
                 })}
                 <button
                   type="button"
+                  onClick={() => setEditingQuickNotes((v) => !v)}
+                  aria-expanded={editingQuickNotes}
+                  title="Atur tombol catatan cepat"
+                  className={`min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-semibold border transition cursor-pointer ${
+                    editingQuickNotes
+                      ? "bg-slate-900 text-white border-slate-900"
+                      : "bg-white text-slate-600 border-dashed border-slate-300 hover:border-slate-500 hover:text-slate-900"
+                  }`}
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{editingQuickNotes ? "Selesai" : "Atur"}</span>
+                </button>
+                <button
+                  type="button"
                   onClick={() => setShowExtraFields((v) => !v)}
                   aria-expanded={showExtraFields}
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-semibold text-blue-700 hover:bg-blue-50 transition cursor-pointer"
@@ -1142,6 +1264,83 @@ export function PosClient({
                   )}
                 </button>
               </div>
+
+              {editingQuickNotes && (
+                <div className="rounded-lg border border-slate-200 bg-white p-3 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-slate-800">
+                      Kustomisasi Catatan Cepat ({quickNotes.length}/12)
+                    </span>
+                    <button
+                      type="button"
+                      disabled={savingQuickNotes}
+                      onClick={async () => {
+                        await persistQuickNotes(DEFAULT_QUICK_NOTE_CHIPS);
+                      }}
+                      className="text-[11px] font-semibold text-slate-500 hover:text-slate-900 cursor-pointer"
+                    >
+                      Reset Default
+                    </button>
+                  </div>
+
+                  {quickNotes.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {quickNotes.map((chip) => (
+                        <span
+                          key={chip}
+                          className="inline-flex items-center gap-1 pl-2.5 pr-1 py-1 rounded-md bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-800"
+                        >
+                          <span>{chip}</span>
+                          <button
+                            type="button"
+                            disabled={savingQuickNotes}
+                            onClick={async () => {
+                              const next = quickNotes.filter((c) => c !== chip);
+                              setSelectedChips((prev) =>
+                                prev.filter((c) => c !== chip)
+                              );
+                              await persistQuickNotes(next);
+                            }}
+                            aria-label={`Hapus catatan cepat ${chip}`}
+                            className="p-0.5 rounded hover:bg-red-100 hover:text-red-700 text-slate-500 cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="flex gap-1.5">
+                    <input
+                      type="text"
+                      maxLength={30}
+                      value={newQuickNoteInput}
+                      onChange={(e) => setNewQuickNoteInput(e.target.value)}
+                      onKeyDown={async (e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          await handleAddQuickNote();
+                        }
+                      }}
+                      placeholder="Contoh: Tanpa Bawang, Extra Sambal..."
+                      className="flex-1 min-w-0 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-700"
+                    />
+                    <button
+                      type="button"
+                      disabled={
+                        savingQuickNotes ||
+                        !newQuickNoteInput.trim() ||
+                        quickNotes.length >= 12
+                      }
+                      onClick={handleAddQuickNote}
+                      className="px-3 py-1.5 rounded-lg bg-blue-700 hover:bg-blue-800 disabled:bg-slate-200 disabled:text-slate-500 text-white text-xs font-semibold cursor-pointer shrink-0"
+                    >
+                      Tambah
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {showExtraFields && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2 pt-1">

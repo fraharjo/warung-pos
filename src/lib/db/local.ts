@@ -27,6 +27,7 @@ import type { DatabaseAdapter, RateLimitResult } from "./interface";
 import {
   DEFAULT_CATEGORIES,
   DEFAULT_MENUS,
+  DEFAULT_QUICK_NOTES,
   DEFAULT_STORE_SETTINGS,
 } from "./seed";
 
@@ -124,7 +125,7 @@ function buildInitialData(): LocalStoreData {
 }
 
 export class LocalJsonDatabase implements DatabaseAdapter {
-  readonly adapterVersion = 8;
+  readonly adapterVersion = 9;
   private writeQueue: Promise<unknown> = Promise.resolve();
   private rateLimits = new Map<string, { count: number; resetAt: number }>();
 
@@ -387,6 +388,7 @@ export class LocalJsonDatabase implements DatabaseAdapter {
         stock: initialStock,
         isActive: true,
         sortOrder: input.sortOrder ?? data.menus.length + 1,
+        imageUrl: input.imageUrl ?? "",
         createdAt: now,
       };
       data.menus.push(menu);
@@ -445,6 +447,7 @@ export class LocalJsonDatabase implements DatabaseAdapter {
       if (input.trackStock !== undefined) menu.trackStock = Boolean(input.trackStock);
       if (input.isActive !== undefined) menu.isActive = Boolean(input.isActive);
       if (input.sortOrder !== undefined) menu.sortOrder = input.sortOrder;
+      if (input.imageUrl !== undefined) menu.imageUrl = input.imageUrl;
 
       return { ...menu };
     });
@@ -825,6 +828,9 @@ export class LocalJsonDatabase implements DatabaseAdapter {
     return {
       ...data.settings,
       storeLogo: data.settings.storeLogo ?? "",
+      quickNotes: Array.isArray(data.settings.quickNotes)
+        ? data.settings.quickNotes
+        : [...DEFAULT_QUICK_NOTES],
     };
   }
 
@@ -854,6 +860,12 @@ export class LocalJsonDatabase implements DatabaseAdapter {
           settings.storeLogo !== undefined
             ? settings.storeLogo
             : data.settings.storeLogo ?? "",
+        quickNotes:
+          settings.quickNotes !== undefined
+            ? settings.quickNotes
+            : Array.isArray(data.settings.quickNotes)
+            ? data.settings.quickNotes
+            : [...DEFAULT_QUICK_NOTES],
       };
       return { ...data.settings };
     });
@@ -874,8 +886,13 @@ export class LocalJsonDatabase implements DatabaseAdapter {
         stock: m.stock,
         isActive: true,
         sortOrder: m.sortOrder,
+        imageUrl: "",
         createdAt: now,
       }));
+      data.settings = {
+        ...data.settings,
+        quickNotes: [...DEFAULT_QUICK_NOTES],
+      };
       data.users = [
         {
           id: 1,

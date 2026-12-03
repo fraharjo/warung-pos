@@ -7,12 +7,20 @@ export const DEFAULT_CATEGORIES: CategoryItem[] = [
   { slug: "lainnya", name: "Lainnya", sortOrder: 4 },
 ];
 
+export const DEFAULT_QUICK_NOTES: string[] = [
+  "Pedas",
+  "Tidak Pedas",
+  "Pisah Kuah/Sambal",
+  "Kurangi Es",
+];
+
 export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   storeName: "Warung POS",
   storeAddress: "Jl. Kuliner Nusantara No. 12",
   storePhone: "0812-3456-7890",
   receiptFooter: "Terima kasih atas pesanannya! Selamat menikmati.",
   storeLogo: "",
+  quickNotes: [...DEFAULT_QUICK_NOTES],
 };
 
 export const DEFAULT_MENUS: Array<{
