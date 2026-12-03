@@ -13,6 +13,7 @@ import {
   CheckCircle2,
   AlertCircle,
   X,
+  Clock,
 } from "lucide-react";
 import { BrandLogo } from "../BrandLogo";
 import { DemoBanner } from "../DemoBanner";
@@ -22,6 +23,7 @@ import type {
   Order,
   SalesReport,
   SessionUser,
+  Shift,
   StockLog,
   StoreSettings,
   User,
@@ -31,8 +33,9 @@ import { StockSection } from "./StockSection";
 import { OrdersSection } from "./OrdersSection";
 import { MenusSection } from "./MenusSection";
 import { UsersSettingsSection } from "./UsersSettingsSection";
+import { ShiftsSection } from "./ShiftsSection";
 
-type AdminTab = "reports" | "stock" | "orders" | "menus" | "settings";
+type AdminTab = "reports" | "stock" | "orders" | "shifts" | "menus" | "settings";
 
 interface AdminClientProps {
   user: SessionUser;
@@ -44,12 +47,14 @@ interface AdminClientProps {
   initialOrders: Order[];
   initialUsers: User[];
   initialSettings: StoreSettings;
+  initialShifts: Shift[];
 }
 
 const TABS: Array<{ id: AdminTab; label: string; icon: typeof BarChart3 }> = [
   { id: "reports", label: "Laporan", icon: BarChart3 },
   { id: "stock", label: "Stok Menu", icon: Package },
   { id: "orders", label: "Pesanan", icon: Receipt },
+  { id: "shifts", label: "Shift Kasir", icon: Clock },
   { id: "menus", label: "Menu & Harga", icon: Utensils },
   { id: "settings", label: "Pengaturan", icon: Settings },
 ];
@@ -64,6 +69,7 @@ export function AdminClient({
   initialOrders,
   initialUsers,
   initialSettings,
+  initialShifts,
 }: AdminClientProps) {
   const [activeTab, setActiveTab] = useState<AdminTab>("reports");
   const [settings, setSettings] = useState<StoreSettings>(initialSettings);
@@ -243,6 +249,13 @@ export function AdminClient({
         {activeTab === "orders" && (
           <OrdersSection
             initialOrders={initialOrders}
+            settings={settings}
+            onNotify={showToast}
+          />
+        )}
+        {activeTab === "shifts" && (
+          <ShiftsSection
+            initialShifts={initialShifts}
             settings={settings}
             onNotify={showToast}
           />

@@ -1,14 +1,21 @@
 import type {
   AdjustStockInput,
   CategoryItem,
+  CloseShiftInput,
+  CreateCashMovementInput,
   CreateMenuInput,
   CreateOrderInput,
+  CreateShiftAdjustmentInput,
   CreateUserInput,
   Menu,
+  OpenShiftInput,
   Order,
   OrderStatus,
   SalesReport,
   SessionUser,
+  Shift,
+  ShiftAdjustment,
+  ShiftCashMovement,
   StockLog,
   StoreSettings,
   UpdateMenuInput,
@@ -70,6 +77,27 @@ export interface DatabaseAdapter {
   getSalesReport(dateFrom: string, dateTo: string): Promise<SalesReport>;
   getSettings(): Promise<StoreSettings>;
   updateSettings(settings: Partial<StoreSettings>): Promise<StoreSettings>;
+
+  // Shifts (Buka / Tutup Kasir)
+  getActiveShift(): Promise<Shift | null>;
+  getLastClosedShift(): Promise<Shift | null>;
+  listShifts(limit?: number): Promise<Shift[]>;
+  openShift(input: OpenShiftInput, actor: SessionUser): Promise<Shift>;
+  addCashMovement(
+    shiftId: number,
+    input: CreateCashMovementInput,
+    actor: SessionUser
+  ): Promise<ShiftCashMovement>;
+  closeShift(
+    shiftId: number,
+    input: CloseShiftInput,
+    actor: SessionUser
+  ): Promise<Shift>;
+  addShiftAdjustment(
+    shiftId: number,
+    input: CreateShiftAdjustmentInput,
+    actor: SessionUser
+  ): Promise<ShiftAdjustment>;
 
   // Demo Maintenance
   resetDemoData(): Promise<void>;

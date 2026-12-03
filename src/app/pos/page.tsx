@@ -14,12 +14,15 @@ export default async function PosPage() {
 
   const db = getDb();
   const today = getTodayWIB();
-  const [menus, todayOrders, settings, categories] = await Promise.all([
-    db.listMenus(false),
-    db.listOrders({ dateFrom: today, dateTo: today }),
-    db.getSettings(),
-    db.listCategories(),
-  ]);
+  const [menus, todayOrders, settings, categories, activeShift, lastClosedShift] =
+    await Promise.all([
+      db.listMenus(false),
+      db.listOrders({ dateFrom: today, dateTo: today }),
+      db.getSettings(),
+      db.listCategories(),
+      db.getActiveShift(),
+      db.getLastClosedShift(),
+    ]);
 
   return (
     <PosClient
@@ -27,6 +30,8 @@ export default async function PosPage() {
       initialMenus={menus}
       initialOrders={todayOrders}
       initialCategories={categories}
+      initialActiveShift={activeShift}
+      initialLastClosedShift={lastClosedShift}
       settings={settings}
     />
   );

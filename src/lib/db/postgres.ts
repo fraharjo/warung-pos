@@ -4,13 +4,18 @@ import { AppError } from "../errors";
 import { getWIBDateRange, slugifyCategory, toWIBDateKey } from "../format";
 import type {
   AdjustStockInput,
+  CashMovementType,
   CategoryItem,
+  CloseShiftInput,
+  CreateCashMovementInput,
   CreateMenuInput,
   CreateOrderInput,
+  CreateShiftAdjustmentInput,
   CreateUserInput,
   Menu,
   MenuCategory,
   MenuSalesSummary,
+  OpenShiftInput,
   Order,
   OrderItem,
   OrderStatus,
@@ -18,6 +23,10 @@ import type {
   PlatformConfig,
   SalesReport,
   SessionUser,
+  Shift,
+  ShiftAdjustment,
+  ShiftCashMovement,
+  ShiftStatus,
   StockLog,
   StockLogReason,
   StoreSettings,
@@ -27,6 +36,7 @@ import type {
   UserRecord,
   UserRole,
 } from "../types";
+import { computeShiftSummary } from "../shifts";
 import type { DatabaseAdapter, RateLimitResult } from "./interface";
 import {
   buildChannelBreakdown,
@@ -114,7 +124,7 @@ function mapUserRow(row: Record<string, unknown>): User {
 }
 
 export class PostgresDatabase implements DatabaseAdapter {
-  readonly adapterVersion = 11;
+  readonly adapterVersion = 12;
   private pool: Pool;
   private initPromise: Promise<void> | null = null;
 
@@ -225,14 +235,60 @@ export class PostgresDatabase implements DatabaseAdapter {
         ALTER TABLE store_settings ADD COLUMN IF NOT EXISTS qris_image TEXT NOT NULL DEFAULT '';
         ALTER TABLE store_settings ADD COLUMN IF NOT EXISTS quick_notes TEXT NOT NULL DEFAULT '';
         ALTER TABLE store_settings ADD COLUMN IF NOT EXISTS platforms TEXT NOT NULL DEFAULT '';
+        ALTER TABLE store_settings ADD COLUMN IF NOT EXISTS blind_shift_close BOOLEAN NOT NULL DEFAULT FALSE;
         ALTER TABLE order_items ADD COLUMN IF NOT EXISTS notes TEXT NOT NULL DEFAULT '';
         ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_payment_method_check;
         ALTER TABLE orders ADD COLUMN IF NOT EXISTS channel TEXT NOT NULL DEFAULT 'direct';
         ALTER TABLE orders ADD COLUMN IF NOT EXISTS channel_name TEXT NOT NULL DEFAULT 'Langsung';
         ALTER TABLE orders ADD COLUMN IF NOT EXISTS external_ref TEXT NOT NULL DEFAULT '';
         ALTER TABLE orders ADD COLUMN IF NOT EXISTS commission_pct REAL NOT NULL DEFAULT 0;
+        ALTER TABLE orders ADD COLUMN IF NOT EXISTS shift_id INTEGER;
         ALTER TABLE menus ADD COLUMN IF NOT EXISTS image_url TEXT NOT NULL DEFAULT '';
         ALTER TABLE users ADD COLUMN IF NOT EXISTS password_changed_at TIMESTAMPTZ;
+
+        CREATE TABLE IF NOT EXISTS shifts (
+          id SERIAL PRIMARY KEY,
+          cashier_id INTEGER NOT NULL,
+          cashier_name TEXT NOT NULL,
+          opened_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          closed_at TIMESTAMPTZ,
+          closed_by_id INTEGER,
+          closed_by_name TEXT,
+          opening_cash INTEGER NOT NULL DEFAULT 0,
+          expected_cash INTEGER,
+          actual_cash INTEGER,
+          discrepancy INTEGER,
+          retained_cash INTEGER,
+          deposit_cash INTEGER,
+          notes TEXT NOT NULL DEFAULT '',
+          status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'closed')),
+          force_closed BOOLEAN NOT NULL DEFAULT FALSE
+        );
+
+        CREATE TABLE IF NOT EXISTS shift_cash_movements (
+          id SERIAL PRIMARY KEY,
+          shift_id INTEGER NOT NULL REFERENCES shifts(id) ON DELETE CASCADE,
+          type TEXT NOT NULL CHECK (type IN ('out', 'in')),
+          amount INTEGER NOT NULL CHECK (amount > 0),
+          reason TEXT NOT NULL,
+          note TEXT NOT NULL DEFAULT '',
+          created_by_id INTEGER NOT NULL,
+          created_by_name TEXT NOT NULL,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+
+        CREATE TABLE IF NOT EXISTS shift_adjustments (
+          id SERIAL PRIMARY KEY,
+          shift_id INTEGER NOT NULL REFERENCES shifts(id) ON DELETE CASCADE,
+          amount_delta INTEGER NOT NULL,
+          reason TEXT NOT NULL,
+          created_by_id INTEGER NOT NULL,
+          created_by_name TEXT NOT NULL,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_shifts_status ON shifts(status);
+        CREATE INDEX IF NOT EXISTS idx_orders_shift_id ON orders(shift_id);
 
         CREATE TABLE IF NOT EXISTS rate_limits (
           key TEXT PRIMARY KEY,
@@ -825,6 +881,17 @@ export class PostgresDatabase implements DatabaseAdapter {
       channel === DIRECT_CHANNEL ? "" : (input.externalRef ?? "").trim();
 
     return this.withTx(async (client) => {
+      const shiftRes = await client.query(
+        "SELECT id FROM shifts WHERE status = 'open' ORDER BY id DESC LIMIT 1"
+      );
+      if (shiftRes.rows.length === 0) {
+        throw new AppError(
+          "Kasir belum dibuka. Buka kasir terlebih dahulu sebelum mencatat pesanan.",
+          400
+        );
+      }
+      const activeShiftId = Number(shiftRes.rows[0].id);
+
       const menuIds = Array.from(merged.keys()).sort((a, b) => a - b);
       const resolvedItems: Array<{
         menu: Menu;
@@ -889,9 +956,9 @@ export class PostgresDatabase implements DatabaseAdapter {
         `INSERT INTO orders (
            order_number, customer_name, cashier_id, cashier_name,
            total_amount, payment_method, amount_paid, change_amount, status, notes,
-           channel, channel_name, external_ref, commission_pct
+           channel, channel_name, external_ref, commission_pct, shift_id
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'completed', $9, $10, $11, $12, $13)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'completed', $9, $10, $11, $12, $13, $14)
          RETURNING *`,
         [
           orderNumber,
@@ -907,6 +974,7 @@ export class PostgresDatabase implements DatabaseAdapter {
           channelName,
           externalRef,
           commissionPct,
+          activeShiftId,
         ]
       );
       const orderRow = orderRes.rows[0];
@@ -970,6 +1038,7 @@ export class PostgresDatabase implements DatabaseAdapter {
         : DIRECT_CHANNEL_NAME,
       externalRef: String(row.external_ref || ""),
       commissionPct: Number(row.commission_pct || 0),
+      shiftId: row.shift_id != null ? Number(row.shift_id) : null,
       cancelReason: row.cancel_reason ? String(row.cancel_reason) : null,
       cancelledByName: row.cancelled_by_name ? String(row.cancelled_by_name) : null,
       cancelledAt: row.cancelled_at
@@ -1255,6 +1324,7 @@ export class PostgresDatabase implements DatabaseAdapter {
       qrisImage: r.qris_image ? String(r.qris_image) : "",
       quickNotes: parseQuickNotes(r.quick_notes),
       platforms: parsePlatforms(r.platforms),
+      blindShiftClose: Boolean(r.blind_shift_close),
     };
   }
 
@@ -1289,11 +1359,15 @@ export class PostgresDatabase implements DatabaseAdapter {
         settings.quickNotes !== undefined ? settings.quickNotes : cur.quickNotes,
       platforms:
         settings.platforms !== undefined ? settings.platforms : cur.platforms,
+      blindShiftClose:
+        settings.blindShiftClose !== undefined
+          ? Boolean(settings.blindShiftClose)
+          : cur.blindShiftClose,
     };
 
     await this.pool.query(
       `UPDATE store_settings
-       SET store_name = $1, store_address = $2, store_phone = $3, receipt_footer = $4, store_logo = $5, qris_image = $6, quick_notes = $7, platforms = $8
+       SET store_name = $1, store_address = $2, store_phone = $3, receipt_footer = $4, store_logo = $5, qris_image = $6, quick_notes = $7, platforms = $8, blind_shift_close = $9
        WHERE id = 1`,
       [
         next.storeName,
@@ -1304,13 +1378,337 @@ export class PostgresDatabase implements DatabaseAdapter {
         next.qrisImage,
         JSON.stringify(next.quickNotes),
         JSON.stringify(next.platforms),
+        next.blindShiftClose,
       ]
     );
     return next;
   }
 
+  private async hydrateShifts(
+    rows: Record<string, unknown>[],
+    queryClient?: PoolClient
+  ): Promise<Shift[]> {
+    if (rows.length === 0) return [];
+    const runner = queryClient ?? this.pool;
+    const ids = rows.map((r) => Number(r.id));
+
+    const [movRes, adjRes, ordRes] = await Promise.all([
+      runner.query(
+        "SELECT * FROM shift_cash_movements WHERE shift_id = ANY($1::int[]) ORDER BY id ASC",
+        [ids]
+      ),
+      runner.query(
+        "SELECT * FROM shift_adjustments WHERE shift_id = ANY($1::int[]) ORDER BY id ASC",
+        [ids]
+      ),
+      runner.query(
+        "SELECT shift_id, status, total_amount, payment_method, channel, channel_name FROM orders WHERE shift_id = ANY($1::int[])",
+        [ids]
+      ),
+    ]);
+
+    const movByShift = new Map<number, ShiftCashMovement[]>();
+    for (const m of movRes.rows) {
+      const sid = Number(m.shift_id);
+      const list = movByShift.get(sid) ?? [];
+      list.push({
+        id: Number(m.id),
+        shiftId: sid,
+        type: String(m.type) as CashMovementType,
+        amount: Number(m.amount),
+        reason: String(m.reason),
+        note: String(m.note || ""),
+        createdById: Number(m.created_by_id),
+        createdByName: String(m.created_by_name),
+        createdAt: new Date(String(m.created_at)).toISOString(),
+      });
+      movByShift.set(sid, list);
+    }
+
+    const adjByShift = new Map<number, ShiftAdjustment[]>();
+    for (const a of adjRes.rows) {
+      const sid = Number(a.shift_id);
+      const list = adjByShift.get(sid) ?? [];
+      list.push({
+        id: Number(a.id),
+        shiftId: sid,
+        amountDelta: Number(a.amount_delta),
+        reason: String(a.reason),
+        createdById: Number(a.created_by_id),
+        createdByName: String(a.created_by_name),
+        createdAt: new Date(String(a.created_at)).toISOString(),
+      });
+      adjByShift.set(sid, list);
+    }
+
+    const ordByShift = new Map<
+      number,
+      Array<{
+        status: OrderStatus;
+        totalAmount: number;
+        paymentMethod: PaymentMethod;
+        channel: string;
+        channelName: string;
+      }>
+    >();
+    for (const o of ordRes.rows) {
+      const sid = Number(o.shift_id);
+      const list = ordByShift.get(sid) ?? [];
+      list.push({
+        status: String(o.status) as OrderStatus,
+        totalAmount: Number(o.total_amount),
+        paymentMethod: String(o.payment_method) as PaymentMethod,
+        channel: o.channel ? String(o.channel) : DIRECT_CHANNEL,
+        channelName: o.channel_name
+          ? String(o.channel_name)
+          : DIRECT_CHANNEL_NAME,
+      });
+      ordByShift.set(sid, list);
+    }
+
+    return rows.map((r) => {
+      const id = Number(r.id);
+      const openingCash = Number(r.opening_cash);
+      const movements = movByShift.get(id) ?? [];
+      const adjustments = adjByShift.get(id) ?? [];
+      const summary = computeShiftSummary(
+        openingCash,
+        ordByShift.get(id) ?? [],
+        movements
+      );
+      return {
+        id,
+        cashierId: Number(r.cashier_id),
+        cashierName: String(r.cashier_name),
+        openedAt: new Date(String(r.opened_at)).toISOString(),
+        closedAt: r.closed_at ? new Date(String(r.closed_at)).toISOString() : null,
+        closedById: r.closed_by_id != null ? Number(r.closed_by_id) : null,
+        closedByName: r.closed_by_name ? String(r.closed_by_name) : null,
+        openingCash,
+        expectedCash: r.expected_cash != null ? Number(r.expected_cash) : null,
+        actualCash: r.actual_cash != null ? Number(r.actual_cash) : null,
+        discrepancy: r.discrepancy != null ? Number(r.discrepancy) : null,
+        retainedCash: r.retained_cash != null ? Number(r.retained_cash) : null,
+        depositCash: r.deposit_cash != null ? Number(r.deposit_cash) : null,
+        notes: String(r.notes || ""),
+        status: String(r.status) as ShiftStatus,
+        forceClosed: Boolean(r.force_closed),
+        movements,
+        adjustments,
+        summary,
+      };
+    });
+  }
+
+  async getActiveShift(): Promise<Shift | null> {
+    await this.ensureInitialized();
+    const res = await this.pool.query(
+      "SELECT * FROM shifts WHERE status = 'open' ORDER BY id DESC LIMIT 1"
+    );
+    const list = await this.hydrateShifts(res.rows);
+    return list[0] ?? null;
+  }
+
+  async getLastClosedShift(): Promise<Shift | null> {
+    await this.ensureInitialized();
+    const res = await this.pool.query(
+      "SELECT * FROM shifts WHERE status = 'closed' ORDER BY id DESC LIMIT 1"
+    );
+    const list = await this.hydrateShifts(res.rows);
+    return list[0] ?? null;
+  }
+
+  async listShifts(limit = 50): Promise<Shift[]> {
+    await this.ensureInitialized();
+    const res = await this.pool.query(
+      "SELECT * FROM shifts ORDER BY id DESC LIMIT $1",
+      [limit]
+    );
+    return this.hydrateShifts(res.rows);
+  }
+
+  async openShift(input: OpenShiftInput, actor: SessionUser): Promise<Shift> {
+    return this.withTx(async (client) => {
+      const existing = await client.query(
+        "SELECT id, cashier_name FROM shifts WHERE status = 'open' FOR UPDATE"
+      );
+      if (existing.rows.length > 0) {
+        throw new AppError(
+          `Shift masih terbuka oleh ${existing.rows[0].cashier_name}. Tutup shift tersebut terlebih dahulu.`,
+          409
+        );
+      }
+      const res = await client.query(
+        `INSERT INTO shifts (cashier_id, cashier_name, opening_cash, status)
+         VALUES ($1, $2, $3, 'open') RETURNING *`,
+        [actor.userId, actor.name, Math.max(0, Math.round(input.openingCash))]
+      );
+      const list = await this.hydrateShifts(res.rows, client);
+      return list[0];
+    });
+  }
+
+  async addCashMovement(
+    shiftId: number,
+    input: CreateCashMovementInput,
+    actor: SessionUser
+  ): Promise<ShiftCashMovement> {
+    return this.withTx(async (client) => {
+      const found = await client.query(
+        "SELECT id, status FROM shifts WHERE id = $1 FOR UPDATE",
+        [shiftId]
+      );
+      if (found.rows.length === 0) {
+        throw new AppError("Shift tidak ditemukan", 404);
+      }
+      if (found.rows[0].status !== "open") {
+        throw new AppError("Shift sudah ditutup dan dikunci", 400);
+      }
+      const res = await client.query(
+        `INSERT INTO shift_cash_movements (shift_id, type, amount, reason, note, created_by_id, created_by_name)
+         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+        [
+          shiftId,
+          input.type,
+          Math.round(input.amount),
+          input.reason.trim(),
+          (input.note ?? "").trim(),
+          actor.userId,
+          actor.name,
+        ]
+      );
+      const m = res.rows[0];
+      return {
+        id: Number(m.id),
+        shiftId: Number(m.shift_id),
+        type: String(m.type) as CashMovementType,
+        amount: Number(m.amount),
+        reason: String(m.reason),
+        note: String(m.note || ""),
+        createdById: Number(m.created_by_id),
+        createdByName: String(m.created_by_name),
+        createdAt: new Date(String(m.created_at)).toISOString(),
+      };
+    });
+  }
+
+  async closeShift(
+    shiftId: number,
+    input: CloseShiftInput,
+    actor: SessionUser
+  ): Promise<Shift> {
+    return this.withTx(async (client) => {
+      const found = await client.query(
+        "SELECT * FROM shifts WHERE id = $1 FOR UPDATE",
+        [shiftId]
+      );
+      if (found.rows.length === 0) {
+        throw new AppError("Shift tidak ditemukan", 404);
+      }
+      if (found.rows[0].status !== "open") {
+        throw new AppError("Shift ini sudah ditutup sebelumnya", 400);
+      }
+      if (input.forceClose && actor.role !== "admin") {
+        throw new AppError("Hanya Admin yang dapat menutup paksa shift", 403);
+      }
+
+      const [hydrated] = await this.hydrateShifts(found.rows, client);
+      const expectedCash = hydrated.summary.expectedCash;
+      const actualCash = Math.max(0, Math.round(input.actualCash));
+      const retainedCash = Math.max(0, Math.round(input.retainedCash));
+      if (retainedCash > actualCash) {
+        throw new AppError(
+          "Modal besok tidak boleh melebihi uang fisik di laci",
+          400
+        );
+      }
+      const discrepancy = actualCash - expectedCash;
+      const notes = (input.notes ?? "").trim();
+      if ((discrepancy !== 0 || input.forceClose) && !notes) {
+        throw new AppError(
+          input.forceClose
+            ? "Catatan wajib diisi saat menutup paksa shift"
+            : "Catatan penyebab selisih wajib diisi jika kas fisik tidak pas",
+          400
+        );
+      }
+
+      const updated = await client.query(
+        `UPDATE shifts
+         SET closed_at = NOW(), closed_by_id = $1, closed_by_name = $2,
+             expected_cash = $3, actual_cash = $4, discrepancy = $5,
+             retained_cash = $6, deposit_cash = $7, notes = $8,
+             status = 'closed', force_closed = $9
+         WHERE id = $10 RETURNING *`,
+        [
+          actor.userId,
+          actor.name,
+          expectedCash,
+          actualCash,
+          discrepancy,
+          retainedCash,
+          actualCash - retainedCash,
+          notes,
+          Boolean(input.forceClose),
+          shiftId,
+        ]
+      );
+      const list = await this.hydrateShifts(updated.rows, client);
+      return list[0];
+    });
+  }
+
+  async addShiftAdjustment(
+    shiftId: number,
+    input: CreateShiftAdjustmentInput,
+    actor: SessionUser
+  ): Promise<ShiftAdjustment> {
+    return this.withTx(async (client) => {
+      if (actor.role !== "admin") {
+        throw new AppError("Hanya Admin yang dapat membuat koreksi shift", 403);
+      }
+      const found = await client.query(
+        "SELECT id, status FROM shifts WHERE id = $1 FOR UPDATE",
+        [shiftId]
+      );
+      if (found.rows.length === 0) {
+        throw new AppError("Shift tidak ditemukan", 404);
+      }
+      if (found.rows[0].status !== "closed") {
+        throw new AppError(
+          "Koreksi hanya dapat ditambahkan pada shift yang sudah ditutup",
+          400
+        );
+      }
+      const res = await client.query(
+        `INSERT INTO shift_adjustments (shift_id, amount_delta, reason, created_by_id, created_by_name)
+         VALUES ($1, $2, $3, $4, $5) RETURNING *`,
+        [
+          shiftId,
+          Math.round(input.amountDelta),
+          input.reason.trim(),
+          actor.userId,
+          actor.name,
+        ]
+      );
+      const a = res.rows[0];
+      return {
+        id: Number(a.id),
+        shiftId: Number(a.shift_id),
+        amountDelta: Number(a.amount_delta),
+        reason: String(a.reason),
+        createdById: Number(a.created_by_id),
+        createdByName: String(a.created_by_name),
+        createdAt: new Date(String(a.created_at)).toISOString(),
+      };
+    });
+  }
+
   async resetDemoData(): Promise<void> {
     await this.withTx(async (client) => {
+      await client.query("DELETE FROM shift_adjustments");
+      await client.query("DELETE FROM shift_cash_movements");
+      await client.query("DELETE FROM shifts");
       await client.query("DELETE FROM order_items");
       await client.query("DELETE FROM orders");
       await client.query("DELETE FROM stock_logs");

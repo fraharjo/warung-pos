@@ -135,6 +135,37 @@ export function UsersSettingsSection({
   const [newQuickNote, setNewQuickNote] = useState("");
   const [savingQuickNotes, setSavingQuickNotes] = useState(false);
 
+  // Blind shift close toggle
+  const [savingShiftMode, setSavingShiftMode] = useState(false);
+
+  async function toggleBlindShiftClose() {
+    const nextVal = !settings.blindShiftClose;
+    setSavingShiftMode(true);
+    try {
+      const res = await fetch("/api/settings/shift-mode", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ blindShiftClose: nextVal }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        onNotify("error", data.error || "Gagal mengubah mode tutup kasir");
+        return;
+      }
+      const updated = { ...settings, blindShiftClose: data.blindShiftClose };
+      setSettings(updated);
+      onSettingsUpdated(updated);
+      onNotify(
+        "success",
+        nextVal ? "Mode Hitung Buta diaktifkan" : "Mode Hitung Buta dimatikan"
+      );
+    } catch {
+      onNotify("error", "Koneksi gagal saat mengubah mode tutup kasir");
+    } finally {
+      setSavingShiftMode(false);
+    }
+  }
+
   // Ojol platform manager
   const [platformDraft, setPlatformDraft] = useState<PlatformConfig[]>(
     initialSettings.platforms ?? []
@@ -971,6 +1002,39 @@ export function UsersSettingsSection({
               {savingPlatforms ? "Menyimpan..." : "Simpan Platform"}
             </button>
           </div>
+        </div>
+
+        {/* Shift Closing Mode (Blind Count Toggle) */}
+        <div className="bg-white rounded-xl border border-slate-200 p-5 flex items-start justify-between gap-4">
+          <div>
+            <h3 className="font-bold text-slate-900 text-sm">
+              Mode Hitung Buta (Tutup Kasir)
+            </h3>
+            <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
+              Jika aktif, kasir mengisi jumlah uang fisik di laci terlebih
+              dahulu tanpa melihat angka kas seharusnya, baru selisihnya
+              ditampilkan.
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={Boolean(settings.blindShiftClose)}
+            disabled={savingShiftMode}
+            onClick={toggleBlindShiftClose}
+            className="shrink-0 mt-0.5 cursor-pointer"
+            aria-label="Aktifkan mode hitung buta saat tutup kasir"
+          >
+            <span
+              className={`w-11 h-6 rounded-full p-0.5 transition flex items-center ${
+                settings.blindShiftClose
+                  ? "bg-blue-700 justify-end"
+                  : "bg-slate-300 justify-start"
+              }`}
+            >
+              <span className="w-5 h-5 rounded-full bg-white block shadow-xs" />
+            </span>
+          </button>
         </div>
 
         {/* Quiet Collapsible System Storage Info (no developer jargon dominating owner UI) */}

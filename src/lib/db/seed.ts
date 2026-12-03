@@ -24,6 +24,7 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   qrisImage: "",
   quickNotes: [...DEFAULT_QUICK_NOTES],
   platforms: DEFAULT_PLATFORMS.map((p) => ({ ...p })),
+  blindShiftClose: false,
 };
 
 export const DEFAULT_MENUS: Array<{

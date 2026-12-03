@@ -1,9 +1,14 @@
 import { AppError } from "./errors";
 import type {
   AdjustStockInput,
+  CashMovementType,
+  CloseShiftInput,
+  CreateCashMovementInput,
   CreateMenuInput,
   CreateOrderInput,
+  CreateShiftAdjustmentInput,
   CreateUserInput,
+  OpenShiftInput,
   OrderStatus,
   PaymentMethod,
   PlatformConfig,
@@ -460,5 +465,84 @@ export function validateUpdateSettingsInput(
   if (body.platforms !== undefined) {
     out.platforms = validatePlatforms(body.platforms);
   }
+  if (body.blindShiftClose !== undefined) {
+    out.blindShiftClose = Boolean(body.blindShiftClose);
+  }
   return out;
+}
+
+export function validateOpenShiftInput(
+  body: Record<string, unknown>
+): OpenShiftInput {
+  const openingCash = Number(body.openingCash);
+  if (!Number.isFinite(openingCash) || openingCash < 0 || openingCash > 100_000_000) {
+    throw new AppError("Modal awal tidak valid", 400);
+  }
+  return { openingCash: Math.round(openingCash) };
+}
+
+export function validateCashMovementInput(
+  body: Record<string, unknown>
+): CreateCashMovementInput {
+  const type = body.type === "in" ? "in" : "out";
+  const amount = Number(body.amount);
+  if (!Number.isFinite(amount) || amount <= 0 || amount > 100_000_000) {
+    throw new AppError("Nominal kas harus lebih dari Rp 0", 400);
+  }
+  const reason = typeof body.reason === "string" ? body.reason.trim() : "";
+  if (!reason || reason.length > 50) {
+    throw new AppError("Alasan wajib diisi (maksimal 50 karakter)", 400);
+  }
+  const note =
+    typeof body.note === "string" ? body.note.trim().slice(0, 200) : "";
+  return {
+    type: type as CashMovementType,
+    amount: Math.round(amount),
+    reason,
+    note,
+  };
+}
+
+export function validateCloseShiftInput(
+  body: Record<string, unknown>
+): CloseShiftInput {
+  const actualCash = Number(body.actualCash);
+  if (!Number.isFinite(actualCash) || actualCash < 0 || actualCash > 500_000_000) {
+    throw new AppError("Nominal uang fisik di laci tidak valid", 400);
+  }
+  const retainedCash =
+    body.retainedCash === undefined ? 0 : Number(body.retainedCash);
+  if (!Number.isFinite(retainedCash) || retainedCash < 0 || retainedCash > 500_000_000) {
+    throw new AppError("Nominal modal besok tidak valid", 400);
+  }
+  const notes =
+    typeof body.notes === "string" ? body.notes.trim().slice(0, 300) : "";
+  const forceClose = Boolean(body.forceClose);
+  return {
+    actualCash: Math.round(actualCash),
+    retainedCash: Math.round(retainedCash),
+    notes,
+    forceClose,
+  };
+}
+
+export function validateShiftAdjustmentInput(
+  body: Record<string, unknown>
+): CreateShiftAdjustmentInput {
+  const amountDelta = Number(body.amountDelta);
+  if (
+    !Number.isFinite(amountDelta) ||
+    amountDelta === 0 ||
+    Math.abs(amountDelta) > 100_000_000
+  ) {
+    throw new AppError("Nominal koreksi harus bukan nol", 400);
+  }
+  const reason = typeof body.reason === "string" ? body.reason.trim() : "";
+  if (!reason || reason.length < 3 || reason.length > 300) {
+    throw new AppError("Alasan koreksi wajib diisi (3–300 karakter)", 400);
+  }
+  return {
+    amountDelta: Math.round(amountDelta),
+    reason,
+  };
 }

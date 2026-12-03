@@ -8,6 +8,98 @@ export interface CategoryItem {
   sortOrder: number;
 }
 
+export type ShiftStatus = "open" | "closed";
+export type CashMovementType = "out" | "in";
+
+export interface ShiftCashMovement {
+  id: number;
+  shiftId: number;
+  type: CashMovementType;
+  amount: number;
+  reason: string;
+  note: string;
+  createdById: number;
+  createdByName: string;
+  createdAt: string;
+}
+
+export interface ShiftAdjustment {
+  id: number;
+  shiftId: number;
+  amountDelta: number;
+  reason: string;
+  createdById: number;
+  createdByName: string;
+  createdAt: string;
+}
+
+export interface ShiftSummary {
+  totalOrders: number;
+  cancelledOrders: number;
+  totalRevenue: number;
+  cashSales: number;
+  cashOrders: number;
+  qrisSales: number;
+  qrisOrders: number;
+  platformBreakdown: Array<{
+    channel: string;
+    channelName: string;
+    orders: number;
+    revenue: number;
+  }>;
+  cashInTotal: number;
+  cashOutTotal: number;
+  cashOutCount: number;
+  cashRefundTotal: number;
+  cashRefundCount: number;
+  expectedCash: number;
+}
+
+export interface Shift {
+  id: number;
+  cashierId: number;
+  cashierName: string;
+  openedAt: string;
+  closedAt: string | null;
+  closedById: number | null;
+  closedByName: string | null;
+  openingCash: number;
+  expectedCash: number | null;
+  actualCash: number | null;
+  discrepancy: number | null;
+  retainedCash: number | null;
+  depositCash: number | null;
+  notes: string;
+  status: ShiftStatus;
+  forceClosed: boolean;
+  movements: ShiftCashMovement[];
+  adjustments: ShiftAdjustment[];
+  summary: ShiftSummary;
+}
+
+export interface OpenShiftInput {
+  openingCash: number;
+}
+
+export interface CreateCashMovementInput {
+  type: CashMovementType;
+  amount: number;
+  reason: string;
+  note?: string;
+}
+
+export interface CloseShiftInput {
+  actualCash: number;
+  retainedCash: number;
+  notes?: string;
+  forceClose?: boolean;
+}
+
+export interface CreateShiftAdjustmentInput {
+  amountDelta: number;
+  reason: string;
+}
+
 export type PaymentMethod = "cash" | "qris" | "platform";
 
 export interface PlatformConfig {
@@ -82,6 +174,7 @@ export interface Order {
   channelName: string;
   externalRef: string;
   commissionPct: number;
+  shiftId: number | null;
   cancelReason: string | null;
   cancelledByName: string | null;
   cancelledAt: string | null;
@@ -110,6 +203,7 @@ export interface StoreSettings {
   qrisImage: string;
   quickNotes: string[];
   platforms: PlatformConfig[];
+  blindShiftClose: boolean;
 }
 
 export interface MenuSalesSummary {

@@ -18,7 +18,7 @@ export default async function AdminPage() {
   const db = getDb();
   const today = getTodayWIB();
 
-  const [report, menus, stockLogs, orders, users, settings, categories] =
+  const [report, menus, stockLogs, orders, users, settings, categories, shifts] =
     await Promise.all([
       db.getSalesReport(today, today),
       db.listMenus(true),
@@ -27,6 +27,7 @@ export default async function AdminPage() {
       db.listUsers(),
       db.getSettings(),
       db.listCategories(),
+      db.listShifts(50),
     ]);
 
   return (
@@ -40,6 +41,7 @@ export default async function AdminPage() {
       initialOrders={orders}
       initialUsers={users}
       initialSettings={settings}
+      initialShifts={shifts}
     />
   );
 }

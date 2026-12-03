@@ -20,9 +20,12 @@ import {
   ChevronRight,
   RotateCcw,
   Bike,
+  Wallet,
+  Lock,
 } from "lucide-react";
 import {
   CATEGORY_LABELS,
+  formatDateTimeWIB,
   formatRupiah,
   formatTimeWIB,
 } from "@/lib/format";
@@ -31,17 +34,23 @@ import {
   computeCommission,
   paymentLabel,
 } from "@/lib/channels";
+import { isShiftStale } from "@/lib/shifts";
 import type {
   CategoryItem,
   Menu,
   Order,
   PaymentMethod,
   SessionUser,
+  Shift,
   StoreSettings,
 } from "@/lib/types";
 import { ReceiptModal } from "./ReceiptModal";
 import { ItemNoteModal } from "./ItemNoteModal";
 import { PaymentModal } from "./PaymentModal";
+import { OpenShiftModal } from "./shift/OpenShiftModal";
+import { CashMovementModal } from "./shift/CashMovementModal";
+import { CloseShiftModal } from "./shift/CloseShiftModal";
+import { ShiftReportModal } from "./shift/ShiftReportModal";
 import { BrandLogo } from "./BrandLogo";
 import { DemoBanner } from "./DemoBanner";
 
@@ -50,6 +59,8 @@ interface PosClientProps {
   initialMenus: Menu[];
   initialOrders: Order[];
   initialCategories: CategoryItem[];
+  initialActiveShift: Shift | null;
+  initialLastClosedShift: Shift | null;
   settings: StoreSettings;
 }
 
@@ -159,6 +170,8 @@ export function PosClient({
   initialMenus,
   initialOrders,
   initialCategories,
+  initialActiveShift,
+  initialLastClosedShift,
   settings,
 }: PosClientProps) {
   const [activeTab, setActiveTab] = useState<"order" | "history">("order");
@@ -166,6 +179,18 @@ export function PosClient({
   const [orders, setOrders] = useState<Order[]>(initialOrders);
   const [categoryList, setCategoryList] =
     useState<CategoryItem[]>(initialCategories);
+  const [activeShift, setActiveShift] = useState<Shift | null>(
+    initialActiveShift
+  );
+  const [lastClosedShift, setLastClosedShift] = useState<Shift | null>(
+    initialLastClosedShift
+  );
+  const [showCashModal, setShowCashModal] = useState(false);
+  const [showCloseShiftModal, setShowCloseShiftModal] = useState(false);
+  const [forceCloseMode, setForceCloseMode] = useState(false);
+  const [closedShiftReport, setClosedShiftReport] = useState<Shift | null>(
+    null
+  );
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState("");
 
@@ -353,10 +378,11 @@ export function PosClient({
   async function refreshData() {
     setRefreshing(true);
     try {
-      const [menusRes, ordersRes, catRes] = await Promise.all([
+      const [menusRes, ordersRes, catRes, shiftRes] = await Promise.all([
         fetch("/api/menus"),
         fetch("/api/orders"),
         fetch("/api/categories"),
+        fetch("/api/shifts"),
       ]);
       if (menusRes.ok) {
         const d = await menusRes.json();
@@ -369,6 +395,11 @@ export function PosClient({
       if (catRes.ok) {
         const d = await catRes.json();
         if (Array.isArray(d.categories)) setCategoryList(d.categories);
+      }
+      if (shiftRes.ok) {
+        const d = await shiftRes.json();
+        setActiveShift(d.activeShift ?? null);
+        setLastClosedShift(d.lastClosedShift ?? null);
       }
     } catch {
       showToast("error", "Gagal menyegarkan data. Periksa koneksi jaringan.");
@@ -678,6 +709,40 @@ export function PosClient({
     orders.length
   );
 
+  const staleShift = activeShift ? isShiftStale(activeShift) : false;
+
+  if (!activeShift && !closedShiftReport) {
+    return (
+      <>
+        <DemoBanner />
+        <OpenShiftModal
+          user={user}
+          storeName={settings.storeName}
+          suggestedOpeningCash={lastClosedShift?.retainedCash ?? null}
+          onOpened={(shift) => {
+            setActiveShift(shift);
+            showToast(
+              "success",
+              `Shift #${shift.id} dibuka dengan modal ${formatRupiah(
+                shift.openingCash
+              )}`
+            );
+          }}
+          onLogout={handleLogout}
+          onError={(msg) => showToast("error", msg)}
+        />
+        {toast && (
+          <div
+            role="alert"
+            className="fixed bottom-5 right-5 z-50 max-w-sm rounded-xl bg-red-700 text-white px-4 py-3 text-sm font-semibold shadow-lg"
+          >
+            {toast.message}
+          </div>
+        )}
+      </>
+    );
+  }
+
   return (
     <div
       className={`w-full max-w-full overflow-x-clip flex flex-col bg-[#F8FAFC] text-slate-900 ${
@@ -688,6 +753,32 @@ export function PosClient({
     >
       {/* Top Navbar */}
       <DemoBanner />
+      {staleShift && activeShift && (
+        <div
+          role="alert"
+          className="w-full bg-red-50 border-b border-red-200 text-red-900 px-4 sm:px-6 py-2"
+        >
+          <div className="max-w-[1600px] mx-auto flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span>
+              <strong>Shift lama belum ditutup:</strong> Shift #{activeShift.id}{" "}
+              oleh <strong>{activeShift.cashierName}</strong> (dibuka{" "}
+              {formatDateTimeWIB(activeShift.openedAt)} WIB). Tutup shift lama
+              sebelum memulai shift baru.
+            </span>
+            <button
+              type="button"
+              onClick={async () => {
+                await refreshData();
+                setForceCloseMode(user.role === "admin");
+                setShowCloseShiftModal(true);
+              }}
+              className="px-3 py-1 rounded-md bg-red-700 hover:bg-red-800 text-white font-bold cursor-pointer"
+            >
+              {user.role === "admin" ? "Tutup paksa" : "Tutup kasir"}
+            </button>
+          </div>
+        </div>
+      )}
       <header className="sticky top-0 z-30 shrink-0 bg-white border-b border-slate-200">
         <div className="max-w-[1600px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
           {/* Brand */}
@@ -769,6 +860,37 @@ export function PosClient({
               <History className="w-4 h-4" aria-hidden="true" />
               <span>Riwayat</span>
             </button>
+            {activeShift && (
+              <>
+                <span
+                  aria-hidden="true"
+                  className="h-5 w-px bg-slate-300 mx-1"
+                />
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await refreshData();
+                    setShowCashModal(true);
+                  }}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-semibold text-slate-700 hover:bg-white hover:text-slate-900 transition cursor-pointer whitespace-nowrap"
+                >
+                  <Wallet className="w-4 h-4 text-slate-600" aria-hidden="true" />
+                  <span>Kas keluar</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await refreshData();
+                    setForceCloseMode(false);
+                    setShowCloseShiftModal(true);
+                  }}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-semibold text-red-700 hover:bg-red-50 transition cursor-pointer whitespace-nowrap"
+                >
+                  <Lock className="w-4 h-4" aria-hidden="true" />
+                  <span>Tutup kasir</span>
+                </button>
+              </>
+            )}
           </nav>
 
           {/* Right Actions */}
@@ -862,6 +984,36 @@ export function PosClient({
             <span>Riwayat</span>
           </button>
         </div>
+        {activeShift && (
+          <div className="md:hidden border-t border-slate-100 px-4 py-1.5 flex items-center justify-between gap-2 bg-slate-50 text-xs">
+            <span className="text-slate-600 truncate">
+              Shift #{activeShift.id} · sejak {formatTimeWIB(activeShift.openedAt)}
+            </span>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={async () => {
+                  await refreshData();
+                  setShowCashModal(true);
+                }}
+                className="px-2.5 py-1 rounded-md border border-slate-300 bg-white text-slate-800 font-semibold cursor-pointer"
+              >
+                Kas keluar
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  await refreshData();
+                  setForceCloseMode(false);
+                  setShowCloseShiftModal(true);
+                }}
+                className="px-2.5 py-1 rounded-md border border-red-200 bg-red-50 text-red-700 font-semibold cursor-pointer"
+              >
+                Tutup kasir
+              </button>
+            </div>
+          </div>
+        )}
       </header>
 
       {/* Accessible Toast Notification */}
@@ -1915,6 +2067,44 @@ export function PosClient({
         submitting={submitting}
         onClose={() => setShowPaymentModal(false)}
         onConfirm={() => handleCheckout()}
+      />
+
+      {/* Shift Modals: Cash Movement, Close Shift, Shift Report */}
+      {activeShift && (
+        <>
+          <CashMovementModal
+            open={showCashModal}
+            shift={activeShift}
+            onClose={() => setShowCashModal(false)}
+            onSaved={(updatedShift, message) => {
+              setActiveShift(updatedShift);
+              showToast("success", message);
+            }}
+            onError={(msg) => showToast("error", msg)}
+          />
+          <CloseShiftModal
+            open={showCloseShiftModal}
+            shift={activeShift}
+            hasPendingCart={cartEntries.length > 0}
+            blindMode={Boolean(settings.blindShiftClose) && !forceCloseMode}
+            forceClose={forceCloseMode}
+            onClose={() => setShowCloseShiftModal(false)}
+            onClosed={(closedShift) => {
+              setShowCloseShiftModal(false);
+              setForceCloseMode(false);
+              setLastClosedShift(closedShift);
+              setActiveShift(null);
+              setClosedShiftReport(closedShift);
+            }}
+            onError={(msg) => showToast("error", msg)}
+          />
+        </>
+      )}
+
+      <ShiftReportModal
+        shift={closedShiftReport}
+        settings={settings}
+        onClose={() => setClosedShiftReport(null)}
       />
 
       {/* Receipt Modal */}

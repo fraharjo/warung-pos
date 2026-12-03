@@ -6,16 +6,23 @@ import { getWIBDateRange, slugifyCategory, toWIBDateKey } from "../format";
 import type {
   AdjustStockInput,
   CategoryItem,
+  CloseShiftInput,
+  CreateCashMovementInput,
   CreateMenuInput,
   CreateOrderInput,
+  CreateShiftAdjustmentInput,
   CreateUserInput,
   Menu,
   MenuSalesSummary,
+  OpenShiftInput,
   Order,
   OrderItem,
   OrderStatus,
   SalesReport,
   SessionUser,
+  Shift,
+  ShiftAdjustment,
+  ShiftCashMovement,
   StockLog,
   StoreSettings,
   UpdateMenuInput,
@@ -23,6 +30,7 @@ import type {
   User,
   UserRecord,
 } from "../types";
+import { computeShiftSummary } from "../shifts";
 import type { DatabaseAdapter, RateLimitResult } from "./interface";
 import {
   buildChannelBreakdown,
@@ -40,6 +48,25 @@ import {
   DEFAULT_STORE_SETTINGS,
 } from "./seed";
 
+interface StoredShift {
+  id: number;
+  cashierId: number;
+  cashierName: string;
+  openedAt: string;
+  closedAt: string | null;
+  closedById: number | null;
+  closedByName: string | null;
+  openingCash: number;
+  expectedCash: number | null;
+  actualCash: number | null;
+  discrepancy: number | null;
+  retainedCash: number | null;
+  depositCash: number | null;
+  notes: string;
+  status: "open" | "closed";
+  forceClosed: boolean;
+}
+
 interface LocalStoreData {
   counters: {
     users: number;
@@ -47,12 +74,18 @@ interface LocalStoreData {
     orders: number;
     orderItems: number;
     stockLogs: number;
+    shifts?: number;
+    cashMovements?: number;
+    shiftAdjustments?: number;
   };
   categories?: CategoryItem[];
   users: UserRecord[];
   menus: Menu[];
   orders: Order[];
   stockLogs: StockLog[];
+  shifts?: StoredShift[];
+  cashMovements?: ShiftCashMovement[];
+  shiftAdjustments?: ShiftAdjustment[];
   settings: StoreSettings;
 }
 
@@ -134,7 +167,7 @@ function buildInitialData(): LocalStoreData {
 }
 
 export class LocalJsonDatabase implements DatabaseAdapter {
-  readonly adapterVersion = 11;
+  readonly adapterVersion = 12;
   private writeQueue: Promise<unknown> = Promise.resolve();
   private rateLimits = new Map<string, { count: number; resetAt: number }>();
 
@@ -149,7 +182,15 @@ export class LocalJsonDatabase implements DatabaseAdapter {
           (o.channel === DIRECT_CHANNEL ? DIRECT_CHANNEL_NAME : o.channel);
         o.externalRef = o.externalRef ?? "";
         o.commissionPct = o.commissionPct ?? 0;
+        o.shiftId = o.shiftId ?? null;
       }
+      data.shifts = Array.isArray(data.shifts) ? data.shifts : [];
+      data.cashMovements = Array.isArray(data.cashMovements)
+        ? data.cashMovements
+        : [];
+      data.shiftAdjustments = Array.isArray(data.shiftAdjustments)
+        ? data.shiftAdjustments
+        : [];
       return data;
     } catch {
       const initial = buildInitialData();
@@ -582,6 +623,16 @@ export class LocalJsonDatabase implements DatabaseAdapter {
         }
       }
 
+      const activeShift = [...(data.shifts ?? [])]
+        .reverse()
+        .find((s) => s.status === "open");
+      if (!activeShift) {
+        throw new AppError(
+          "Kasir belum dibuka. Buka kasir terlebih dahulu sebelum mencatat pesanan.",
+          400
+        );
+      }
+
       const channel = (input.channel || DIRECT_CHANNEL).trim();
       let channelName = DIRECT_CHANNEL_NAME;
       let commissionPct = 0;
@@ -698,6 +749,7 @@ export class LocalJsonDatabase implements DatabaseAdapter {
         externalRef:
           channel === DIRECT_CHANNEL ? "" : (input.externalRef ?? "").trim(),
         commissionPct,
+        shiftId: activeShift.id,
         cancelReason: null,
         cancelledByName: null,
         cancelledAt: null,
@@ -922,6 +974,7 @@ export class LocalJsonDatabase implements DatabaseAdapter {
             markupPct: typeof p.markupPct === "number" ? p.markupPct : 0,
           }))
         : DEFAULT_PLATFORMS.map((p) => ({ ...p })),
+      blindShiftClose: Boolean(data.settings.blindShiftClose),
     };
   }
 
@@ -967,8 +1020,204 @@ export class LocalJsonDatabase implements DatabaseAdapter {
             : Array.isArray(data.settings.platforms)
             ? data.settings.platforms
             : DEFAULT_PLATFORMS.map((p) => ({ ...p })),
+        blindShiftClose:
+          settings.blindShiftClose !== undefined
+            ? Boolean(settings.blindShiftClose)
+            : Boolean(data.settings.blindShiftClose),
       };
       return { ...data.settings };
+    });
+  }
+
+  private hydrateShift(data: LocalStoreData, s: StoredShift): Shift {
+    const movements = (data.cashMovements ?? []).filter(
+      (m) => m.shiftId === s.id
+    );
+    const adjustments = (data.shiftAdjustments ?? []).filter(
+      (a) => a.shiftId === s.id
+    );
+    const shiftOrders = data.orders.filter((o) => o.shiftId === s.id);
+    const summary = computeShiftSummary(s.openingCash, shiftOrders, movements);
+    return {
+      ...s,
+      movements,
+      adjustments,
+      summary,
+    };
+  }
+
+  async getActiveShift(): Promise<Shift | null> {
+    const data = await this.readData();
+    const open = [...(data.shifts ?? [])]
+      .reverse()
+      .find((s) => s.status === "open");
+    return open ? this.hydrateShift(data, open) : null;
+  }
+
+  async getLastClosedShift(): Promise<Shift | null> {
+    const data = await this.readData();
+    const closed = [...(data.shifts ?? [])]
+      .reverse()
+      .find((s) => s.status === "closed");
+    return closed ? this.hydrateShift(data, closed) : null;
+  }
+
+  async listShifts(limit = 50): Promise<Shift[]> {
+    const data = await this.readData();
+    return [...(data.shifts ?? [])]
+      .sort((a, b) => b.id - a.id)
+      .slice(0, limit)
+      .map((s) => this.hydrateShift(data, s));
+  }
+
+  async openShift(input: OpenShiftInput, actor: SessionUser): Promise<Shift> {
+    return this.withLock((data) => {
+      data.shifts = data.shifts ?? [];
+      const existing = data.shifts.find((s) => s.status === "open");
+      if (existing) {
+        throw new AppError(
+          `Shift masih terbuka oleh ${existing.cashierName}. Tutup shift tersebut terlebih dahulu.`,
+          409
+        );
+      }
+      const nextId = (data.counters.shifts ?? 0) + 1;
+      data.counters.shifts = nextId;
+      const shift: StoredShift = {
+        id: nextId,
+        cashierId: actor.userId,
+        cashierName: actor.name,
+        openedAt: new Date().toISOString(),
+        closedAt: null,
+        closedById: null,
+        closedByName: null,
+        openingCash: Math.max(0, Math.round(input.openingCash)),
+        expectedCash: null,
+        actualCash: null,
+        discrepancy: null,
+        retainedCash: null,
+        depositCash: null,
+        notes: "",
+        status: "open",
+        forceClosed: false,
+      };
+      data.shifts.push(shift);
+      return this.hydrateShift(data, shift);
+    });
+  }
+
+  async addCashMovement(
+    shiftId: number,
+    input: CreateCashMovementInput,
+    actor: SessionUser
+  ): Promise<ShiftCashMovement> {
+    return this.withLock((data) => {
+      const shift = (data.shifts ?? []).find((s) => s.id === shiftId);
+      if (!shift) throw new AppError("Shift tidak ditemukan", 404);
+      if (shift.status !== "open") {
+        throw new AppError("Shift sudah ditutup dan dikunci", 400);
+      }
+      data.cashMovements = data.cashMovements ?? [];
+      const nextId = (data.counters.cashMovements ?? 0) + 1;
+      data.counters.cashMovements = nextId;
+      const movement: ShiftCashMovement = {
+        id: nextId,
+        shiftId,
+        type: input.type,
+        amount: Math.round(input.amount),
+        reason: input.reason.trim(),
+        note: (input.note ?? "").trim(),
+        createdById: actor.userId,
+        createdByName: actor.name,
+        createdAt: new Date().toISOString(),
+      };
+      data.cashMovements.push(movement);
+      return movement;
+    });
+  }
+
+  async closeShift(
+    shiftId: number,
+    input: CloseShiftInput,
+    actor: SessionUser
+  ): Promise<Shift> {
+    return this.withLock((data) => {
+      const shift = (data.shifts ?? []).find((s) => s.id === shiftId);
+      if (!shift) throw new AppError("Shift tidak ditemukan", 404);
+      if (shift.status !== "open") {
+        throw new AppError("Shift ini sudah ditutup sebelumnya", 400);
+      }
+      if (input.forceClose && actor.role !== "admin") {
+        throw new AppError("Hanya Admin yang dapat menutup paksa shift", 403);
+      }
+
+      const hydrated = this.hydrateShift(data, shift);
+      const expectedCash = hydrated.summary.expectedCash;
+      const actualCash = Math.max(0, Math.round(input.actualCash));
+      const retainedCash = Math.max(0, Math.round(input.retainedCash));
+      if (retainedCash > actualCash) {
+        throw new AppError(
+          "Modal besok tidak boleh melebihi uang fisik di laci",
+          400
+        );
+      }
+      const discrepancy = actualCash - expectedCash;
+      const notes = (input.notes ?? "").trim();
+      if ((discrepancy !== 0 || input.forceClose) && !notes) {
+        throw new AppError(
+          input.forceClose
+            ? "Catatan wajib diisi saat menutup paksa shift"
+            : "Catatan penyebab selisih wajib diisi jika kas fisik tidak pas",
+          400
+        );
+      }
+
+      shift.closedAt = new Date().toISOString();
+      shift.closedById = actor.userId;
+      shift.closedByName = actor.name;
+      shift.expectedCash = expectedCash;
+      shift.actualCash = actualCash;
+      shift.discrepancy = discrepancy;
+      shift.retainedCash = retainedCash;
+      shift.depositCash = actualCash - retainedCash;
+      shift.notes = notes;
+      shift.status = "closed";
+      shift.forceClosed = Boolean(input.forceClose);
+
+      return this.hydrateShift(data, shift);
+    });
+  }
+
+  async addShiftAdjustment(
+    shiftId: number,
+    input: CreateShiftAdjustmentInput,
+    actor: SessionUser
+  ): Promise<ShiftAdjustment> {
+    return this.withLock((data) => {
+      if (actor.role !== "admin") {
+        throw new AppError("Hanya Admin yang dapat membuat koreksi shift", 403);
+      }
+      const shift = (data.shifts ?? []).find((s) => s.id === shiftId);
+      if (!shift) throw new AppError("Shift tidak ditemukan", 404);
+      if (shift.status !== "closed") {
+        throw new AppError(
+          "Koreksi hanya dapat ditambahkan pada shift yang sudah ditutup",
+          400
+        );
+      }
+      data.shiftAdjustments = data.shiftAdjustments ?? [];
+      const nextId = (data.counters.shiftAdjustments ?? 0) + 1;
+      data.counters.shiftAdjustments = nextId;
+      const adj: ShiftAdjustment = {
+        id: nextId,
+        shiftId,
+        amountDelta: Math.round(input.amountDelta),
+        reason: input.reason.trim(),
+        createdById: actor.userId,
+        createdByName: actor.name,
+        createdAt: new Date().toISOString(),
+      };
+      data.shiftAdjustments.push(adj);
+      return adj;
     });
   }
 
@@ -977,6 +1226,9 @@ export class LocalJsonDatabase implements DatabaseAdapter {
       const now = new Date().toISOString();
       data.orders = [];
       data.stockLogs = [];
+      data.shifts = [];
+      data.cashMovements = [];
+      data.shiftAdjustments = [];
       data.categories = DEFAULT_CATEGORIES.map((c) => ({ ...c }));
       data.menus = DEFAULT_MENUS.map((m, idx) => ({
         id: idx + 1,
