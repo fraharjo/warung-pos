@@ -109,6 +109,11 @@ export function UsersSettingsSection({
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
   const [role, setRole] = useState<UserRole>("kasir");
+  const [userFormErrors, setUserFormErrors] = useState<{
+    name?: string;
+    username?: string;
+    password?: string;
+  }>({});
   const [addingUser, setAddingUser] = useState(false);
 
   // Reset password inline
@@ -441,12 +446,43 @@ export function UsersSettingsSection({
 
   async function handleAddUser(e: React.FormEvent) {
     e.preventDefault();
+    const errs: { name?: string; username?: string; password?: string } = {};
+    const trimmedName = name.trim();
+    const trimmedUser = username.trim();
+    if (!trimmedName) {
+      errs.name = "Nama lengkap wajib diisi.";
+    } else if (trimmedName.length > 80) {
+      errs.name = "Nama lengkap maksimal 80 karakter.";
+    }
+    if (!trimmedUser) {
+      errs.username = "Username wajib diisi.";
+    } else if (trimmedUser.length < 3 || trimmedUser.length > 40) {
+      errs.username = "Username harus 3–40 karakter.";
+    } else if (!/^[a-zA-Z0-9._-]+$/.test(trimmedUser)) {
+      errs.username =
+        "Username hanya boleh huruf, angka, titik, garis bawah, atau strip.";
+    }
+    if (!password) {
+      errs.password = "Password wajib diisi.";
+    } else if (password.length < 4 || password.length > 128) {
+      errs.password = "Password harus 4–128 karakter.";
+    }
+    if (errs.name || errs.username || errs.password) {
+      setUserFormErrors(errs);
+      return;
+    }
+    setUserFormErrors({});
     setAddingUser(true);
     try {
       const res = await fetch("/api/users", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username, name, password, role }),
+        body: JSON.stringify({
+          username: trimmedUser,
+          name: trimmedName,
+          password,
+          role,
+        }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -1267,6 +1303,7 @@ export function UsersSettingsSection({
           {showAddUser && (
             <form
               onSubmit={handleAddUser}
+              noValidate
               className="p-5 bg-slate-50 border-b border-slate-200 grid grid-cols-1 sm:grid-cols-2 gap-3"
             >
               <div>
@@ -1279,13 +1316,27 @@ export function UsersSettingsSection({
                 <input
                   id="add-user-name"
                   type="text"
-                  required
                   maxLength={80}
+                  aria-invalid={Boolean(userFormErrors.name)}
                   value={name}
-                  onChange={(e) => setName(e.target.value)}
+                  onChange={(e) => {
+                    setName(e.target.value);
+                    if (userFormErrors.name) {
+                      setUserFormErrors((prev) => ({ ...prev, name: undefined }));
+                    }
+                  }}
                   placeholder="Contoh: Budi (Kasir Sore)"
-                  className="w-full min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-500 focus:border-blue-700"
+                  className={`w-full min-h-[40px] rounded-lg border bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-500 ${
+                    userFormErrors.name
+                      ? "border-red-600 focus:border-red-600"
+                      : "border-slate-300 focus:border-blue-700"
+                  }`}
                 />
+                {userFormErrors.name && (
+                  <p role="alert" className="text-xs font-medium text-red-700 mt-1">
+                    {userFormErrors.name}
+                  </p>
+                )}
               </div>
 
               <div>
@@ -1298,16 +1349,30 @@ export function UsersSettingsSection({
                 <input
                   id="add-user-username"
                   type="text"
-                  required
-                  minLength={3}
                   maxLength={40}
+                  aria-invalid={Boolean(userFormErrors.username)}
                   value={username}
-                  onChange={(e) =>
-                    setUsername(e.target.value.replace(/[^a-zA-Z0-9._-]/g, ""))
-                  }
+                  onChange={(e) => {
+                    setUsername(e.target.value.replace(/[^a-zA-Z0-9._-]/g, ""));
+                    if (userFormErrors.username) {
+                      setUserFormErrors((prev) => ({
+                        ...prev,
+                        username: undefined,
+                      }));
+                    }
+                  }}
                   placeholder="kasir2"
-                  className="w-full min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-500 focus:border-blue-700"
+                  className={`w-full min-h-[40px] rounded-lg border bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-500 ${
+                    userFormErrors.username
+                      ? "border-red-600 focus:border-red-600"
+                      : "border-slate-300 focus:border-blue-700"
+                  }`}
                 />
+                {userFormErrors.username && (
+                  <p role="alert" className="text-xs font-medium text-red-700 mt-1">
+                    {userFormErrors.username}
+                  </p>
+                )}
               </div>
 
               <div>
@@ -1320,14 +1385,30 @@ export function UsersSettingsSection({
                 <input
                   id="add-user-password"
                   type="password"
-                  required
-                  minLength={4}
                   maxLength={128}
+                  aria-invalid={Boolean(userFormErrors.password)}
                   value={password}
-                  onChange={(e) => setPassword(e.target.value)}
+                  onChange={(e) => {
+                    setPassword(e.target.value);
+                    if (userFormErrors.password) {
+                      setUserFormErrors((prev) => ({
+                        ...prev,
+                        password: undefined,
+                      }));
+                    }
+                  }}
                   placeholder="Minimal 4 karakter"
-                  className="w-full min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-500 focus:border-blue-700"
+                  className={`w-full min-h-[40px] rounded-lg border bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-500 ${
+                    userFormErrors.password
+                      ? "border-red-600 focus:border-red-600"
+                      : "border-slate-300 focus:border-blue-700"
+                  }`}
                 />
+                {userFormErrors.password && (
+                  <p role="alert" className="text-xs font-medium text-red-700 mt-1">
+                    {userFormErrors.password}
+                  </p>
+                )}
               </div>
 
               <div>

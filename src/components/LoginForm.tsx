@@ -29,32 +29,35 @@ export function LoginForm({ storeName, storeLogo }: LoginFormProps) {
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
+  const [fieldErrors, setFieldErrors] = useState<{
+    username?: string;
+    password?: string;
+  }>({});
   const [loading, setLoading] = useState(false);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError("");
+    const nextErrors: { username?: string; password?: string } = {};
     const trimmedUser = username.trim();
     if (!trimmedUser) {
-      setError("Username wajib diisi");
-      return;
-    }
-    if (trimmedUser.length < 3 || trimmedUser.length > 40) {
-      setError("Username harus 3–40 karakter");
-      return;
-    }
-    if (!/^[a-zA-Z0-9._-]+$/.test(trimmedUser)) {
-      setError("Username hanya boleh huruf, angka, titik, garis bawah, atau strip");
-      return;
+      nextErrors.username = "Username wajib diisi.";
+    } else if (trimmedUser.length < 3 || trimmedUser.length > 40) {
+      nextErrors.username = "Username harus 3–40 karakter.";
+    } else if (!/^[a-zA-Z0-9._-]+$/.test(trimmedUser)) {
+      nextErrors.username =
+        "Username hanya boleh huruf, angka, titik, garis bawah, atau strip.";
     }
     if (!password) {
-      setError("Password wajib diisi");
+      nextErrors.password = "Password wajib diisi.";
+    } else if (password.length < 4 || password.length > 128) {
+      nextErrors.password = "Password harus 4–128 karakter.";
+    }
+    if (nextErrors.username || nextErrors.password) {
+      setFieldErrors(nextErrors);
       return;
     }
-    if (password.length < 4 || password.length > 128) {
-      setError("Password harus 4–128 karakter");
-      return;
-    }
+    setFieldErrors({});
     setLoading(true);
     try {
       const res = await fetch("/api/auth/login", {
@@ -78,6 +81,7 @@ export function LoginForm({ storeName, storeLogo }: LoginFormProps) {
 
   function fillDemo(role: "kasir" | "admin") {
     setError("");
+    setFieldErrors({});
     if (role === "kasir") {
       setUsername("kasir");
       setPassword("kasir123");
@@ -117,7 +121,7 @@ export function LoginForm({ storeName, storeLogo }: LoginFormProps) {
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <form onSubmit={handleSubmit} noValidate className="space-y-4">
             <div>
               <label
                 htmlFor="username"
@@ -134,17 +138,28 @@ export function LoginForm({ storeName, storeLogo }: LoginFormProps) {
                   id="username"
                   type="text"
                   autoComplete="username"
-                  required
-                  minLength={3}
                   maxLength={40}
+                  aria-invalid={Boolean(fieldErrors.username)}
                   value={username}
-                  onChange={(e) =>
-                    setUsername(e.target.value.replace(/[^a-zA-Z0-9._-]/g, ""))
-                  }
+                  onChange={(e) => {
+                    setUsername(e.target.value.replace(/[^a-zA-Z0-9._-]/g, ""));
+                    if (fieldErrors.username) {
+                      setFieldErrors((prev) => ({ ...prev, username: undefined }));
+                    }
+                  }}
                   placeholder="Masukkan username"
-                  className="w-full rounded-lg border border-slate-300 bg-white pl-10 pr-4 py-3 text-sm text-slate-900 placeholder:text-slate-500 transition"
+                  className={`w-full rounded-lg border bg-white pl-10 pr-4 py-3 text-sm text-slate-900 placeholder:text-slate-500 transition ${
+                    fieldErrors.username
+                      ? "border-red-600 focus:border-red-600"
+                      : "border-slate-300 focus:border-blue-700"
+                  }`}
                 />
               </div>
+              {fieldErrors.username && (
+                <p role="alert" className="text-xs font-medium text-red-700 mt-1">
+                  {fieldErrors.username}
+                </p>
+              )}
             </div>
 
             <div>
@@ -163,13 +178,21 @@ export function LoginForm({ storeName, storeLogo }: LoginFormProps) {
                   id="password"
                   type={showPassword ? "text" : "password"}
                   autoComplete="current-password"
-                  required
-                  minLength={4}
                   maxLength={128}
+                  aria-invalid={Boolean(fieldErrors.password)}
                   value={password}
-                  onChange={(e) => setPassword(e.target.value)}
+                  onChange={(e) => {
+                    setPassword(e.target.value);
+                    if (fieldErrors.password) {
+                      setFieldErrors((prev) => ({ ...prev, password: undefined }));
+                    }
+                  }}
                   placeholder="Masukkan password"
-                  className="w-full rounded-lg border border-slate-300 bg-white pl-10 pr-12 py-3 text-sm text-slate-900 placeholder:text-slate-500 focus:border-blue-700 transition"
+                  className={`w-full rounded-lg border bg-white pl-10 pr-12 py-3 text-sm text-slate-900 placeholder:text-slate-500 transition ${
+                    fieldErrors.password
+                      ? "border-red-600 focus:border-red-600"
+                      : "border-slate-300 focus:border-blue-700"
+                  }`}
                 />
                 <button
                   type="button"
@@ -184,6 +207,11 @@ export function LoginForm({ storeName, storeLogo }: LoginFormProps) {
                   )}
                 </button>
               </div>
+              {fieldErrors.password && (
+                <p role="alert" className="text-xs font-medium text-red-700 mt-1">
+                  {fieldErrors.password}
+                </p>
+              )}
             </div>
 
             <button
