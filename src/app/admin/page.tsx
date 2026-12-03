@@ -21,7 +21,7 @@ export default async function AdminPage() {
   const [report, menus, stockLogs, orders, users, settings, categories, shifts] =
     await Promise.all([
       db.getSalesReport(today, today),
-      db.listMenus(true),
+      db.listMenus(true, true),
       db.listStockLogs(200),
       db.listOrders({ dateFrom: today, dateTo: today }),
       db.listUsers(),

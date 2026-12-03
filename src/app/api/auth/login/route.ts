@@ -35,6 +35,9 @@ export async function POST(request: Request) {
     if (!user || !verifyPassword(password, user.passwordHash)) {
       throw new AppError("Username atau password salah", 401);
     }
+    if (user.isActive === false) {
+      throw new AppError("Akun ini sedang dinonaktifkan oleh Admin", 403);
+    }
 
     const sessionUser = {
       userId: user.id,

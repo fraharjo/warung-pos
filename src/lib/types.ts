@@ -107,6 +107,7 @@ export interface PlatformConfig {
   name: string;
   commissionPct: number;
   markupPct: number;
+  isActive?: boolean;
 }
 
 export type OrderStatus = "completed" | "cancelled";
@@ -118,6 +119,7 @@ export interface User {
   username: string;
   name: string;
   role: UserRole;
+  isActive: boolean;
   createdAt: string;
 }
 
@@ -133,6 +135,11 @@ export interface SessionUser {
   role: UserRole;
 }
 
+export interface MenuBundleItem {
+  menuId: number;
+  quantity: number;
+}
+
 export interface Menu {
   id: number;
   name: string;
@@ -143,6 +150,9 @@ export interface Menu {
   dailyOpeningStock?: number;
   dailyOpeningDate?: string;
   isActive: boolean;
+  isArchived?: boolean;
+  platformPrices?: Record<string, number>;
+  bundleItems?: MenuBundleItem[];
   sortOrder: number;
   imageUrl?: string;
   createdAt: string;
@@ -294,6 +304,8 @@ export interface CreateMenuInput {
   stock?: number;
   sortOrder?: number;
   imageUrl?: string;
+  platformPrices?: Record<string, number>;
+  bundleItems?: MenuBundleItem[];
 }
 
 export interface UpdateMenuInput {
@@ -302,8 +314,11 @@ export interface UpdateMenuInput {
   price?: number;
   trackStock?: boolean;
   isActive?: boolean;
+  isArchived?: boolean;
   sortOrder?: number;
   imageUrl?: string;
+  platformPrices?: Record<string, number>;
+  bundleItems?: MenuBundleItem[];
 }
 
 export interface AdjustStockInput {
@@ -329,4 +344,5 @@ export interface UpdateUserInput {
   name?: string;
   password?: string;
   role?: UserRole;
+  isActive?: boolean;
 }

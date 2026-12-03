@@ -3,7 +3,6 @@
 import { useRef, useState } from "react";
 import {
   UserPlus,
-  Trash2,
   KeyRound,
   Store,
   Save,
@@ -11,6 +10,12 @@ import {
   Upload,
   X,
   QrCode,
+  Bike,
+  Sliders,
+  Users,
+  Receipt,
+  UserX,
+  UserCheck,
 } from "lucide-react";
 import { resizeImageFileToDataUrl } from "@/lib/image-client";
 import type {
@@ -21,6 +26,8 @@ import type {
 } from "@/lib/types";
 import { ConfirmModal } from "../ConfirmModal";
 import { BrandLogo } from "../BrandLogo";
+
+type SettingsSubTab = "profile" | "platforms" | "pos" | "users";
 
 async function resizeImageToDataUrl(file: File): Promise<string> {
   if (file.type === "image/svg+xml") {
@@ -72,6 +79,17 @@ interface UsersSettingsSectionProps {
   onNotify: (type: "success" | "error", message: string) => void;
 }
 
+const SUB_TABS: Array<{
+  id: SettingsSubTab;
+  label: string;
+  icon: typeof Store;
+}> = [
+  { id: "profile", label: "Profil & Struk", icon: Store },
+  { id: "platforms", label: "Platform Ojol", icon: Bike },
+  { id: "pos", label: "Kasir & Shift", icon: Sliders },
+  { id: "users", label: "Pengguna", icon: Users },
+];
+
 export function UsersSettingsSection({
   currentUserId,
   initialUsers,
@@ -80,10 +98,11 @@ export function UsersSettingsSection({
   onSettingsUpdated,
   onNotify,
 }: UsersSettingsSectionProps) {
+  const [subTab, setSubTab] = useState<SettingsSubTab>("profile");
   const [users, setUsers] = useState<User[]>(initialUsers);
   const [settings, setSettings] = useState<StoreSettings>(initialSettings);
 
-  // Add user form (collapsible for progressive disclosure, matching MenusSection)
+  // Add user form
   const [showAddUser, setShowAddUser] = useState(false);
   const [username, setUsername] = useState("");
   const [name, setName] = useState("");
@@ -95,14 +114,72 @@ export function UsersSettingsSection({
   const [resetUserId, setResetUserId] = useState<number | null>(null);
   const [newPassword, setNewPassword] = useState("");
 
-  // Accessible Delete confirmation
-  const [deleteTarget, setDeleteTarget] = useState<User | null>(null);
-  const [deletingUser, setDeletingUser] = useState(false);
+  // Deactivate user confirmation
+  const [deactivateTarget, setDeactivateTarget] = useState<User | null>(null);
+  const [updatingUserStatus, setUpdatingUserStatus] = useState(false);
 
-  // Settings saving
+  // Store settings saving
   const [savingSettings, setSavingSettings] = useState(false);
   const logoInputRef = useRef<HTMLInputElement | null>(null);
   const qrisInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Quick notes manager
+  const [newQuickNote, setNewQuickNote] = useState("");
+  const [savingQuickNotes, setSavingQuickNotes] = useState(false);
+
+  // Blind shift close toggle
+  const [savingShiftMode, setSavingShiftMode] = useState(false);
+
+  // Ojol platform manager (string-backed inputs to avoid leading-zero bugs)
+  interface PlatformDraftRow {
+    slug: string;
+    name: string;
+    markupInput: string;
+    commissionInput: string;
+    isActive: boolean;
+    isNew?: boolean;
+  }
+  interface PlatformRowErrors {
+    name?: string;
+    markup?: string;
+    commission?: string;
+  }
+
+  function sanitizePercentInput(raw: string): string {
+    const cleaned = raw.replace(",", ".").replace(/[^0-9.]/g, "");
+    const parts = cleaned.split(".");
+    let intPart = parts[0] ?? "";
+    if (intPart.length > 1) {
+      intPart = intPart.replace(/^0+/, "") || "0";
+    }
+    if (intPart.length > 3) {
+      intPart = intPart.slice(0, 3);
+    }
+    if (parts.length > 1) {
+      const decPart = parts[1].slice(0, 2);
+      return `${intPart || "0"}.${decPart}`;
+    }
+    return intPart;
+  }
+
+  function toDraftRows(list: PlatformConfig[]): PlatformDraftRow[] {
+    return list.map((p) => ({
+      slug: p.slug,
+      name: p.name,
+      markupInput: String(p.markupPct ?? 0),
+      commissionInput: String(p.commissionPct ?? 0),
+      isActive: p.isActive !== false,
+      isNew: false,
+    }));
+  }
+
+  const [platformDraft, setPlatformDraft] = useState<PlatformDraftRow[]>(() =>
+    toDraftRows(initialSettings.platforms ?? [])
+  );
+  const [platformErrors, setPlatformErrors] = useState<
+    Record<number, PlatformRowErrors>
+  >({});
+  const [savingPlatforms, setSavingPlatforms] = useState(false);
 
   async function handleQrisFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -131,88 +208,55 @@ export function UsersSettingsSection({
     }
   }
 
-  // Quick notes manager
-  const [newQuickNote, setNewQuickNote] = useState("");
-  const [savingQuickNotes, setSavingQuickNotes] = useState(false);
-
-  // Blind shift close toggle
-  const [savingShiftMode, setSavingShiftMode] = useState(false);
-
-  async function toggleBlindShiftClose() {
-    const nextVal = !settings.blindShiftClose;
-    setSavingShiftMode(true);
+  async function handleLogoFileChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      onNotify("error", "Pilih file gambar (PNG, JPG, WebP, atau SVG)");
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      onNotify("error", "Ukuran file gambar maksimal 5MB");
+      return;
+    }
     try {
-      const res = await fetch("/api/settings/shift-mode", {
+      const dataUrl = await resizeImageToDataUrl(file);
+      setSettings((prev) => ({ ...prev, storeLogo: dataUrl }));
+    } catch (err) {
+      onNotify(
+        "error",
+        err instanceof Error ? err.message : "Gagal memproses gambar logo"
+      );
+    }
+  }
+
+  async function handleSaveSettings(e: React.FormEvent) {
+    e.preventDefault();
+    setSavingSettings(true);
+    try {
+      const res = await fetch("/api/settings", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ blindShiftClose: nextVal }),
+        body: JSON.stringify(settings),
       });
       const data = await res.json();
       if (!res.ok) {
-        onNotify("error", data.error || "Gagal mengubah mode tutup kasir");
+        onNotify("error", data.error || "Gagal menyimpan pengaturan");
         return;
       }
-      const updated = { ...settings, blindShiftClose: data.blindShiftClose };
-      setSettings(updated);
-      onSettingsUpdated(updated);
-      onNotify(
-        "success",
-        nextVal ? "Mode Hitung Buta diaktifkan" : "Mode Hitung Buta dimatikan"
-      );
+      setSettings(data.settings);
+      onSettingsUpdated(data.settings);
+      if (data.settings?.storeName) {
+        document.title = `${data.settings.storeName} — Kasir POS & Stok`;
+      }
+      onNotify("success", "Pengaturan profil & struk disimpan");
     } catch {
-      onNotify("error", "Koneksi gagal saat mengubah mode tutup kasir");
+      onNotify("error", "Koneksi gagal saat menyimpan pengaturan");
     } finally {
-      setSavingShiftMode(false);
+      setSavingSettings(false);
     }
   }
-
-  // Ojol platform manager (string-backed inputs to avoid leading-zero bugs like "025")
-  interface PlatformDraftRow {
-    slug: string;
-    name: string;
-    markupInput: string;
-    commissionInput: string;
-  }
-  interface PlatformRowErrors {
-    name?: string;
-    markup?: string;
-    commission?: string;
-  }
-
-  function sanitizePercentInput(raw: string): string {
-    const cleaned = raw.replace(",", ".").replace(/[^0-9.]/g, "");
-    const parts = cleaned.split(".");
-    let intPart = parts[0] ?? "";
-    // Strip leading zeros (e.g., "025" -> "25"), keep single "0"
-    if (intPart.length > 1) {
-      intPart = intPart.replace(/^0+/, "") || "0";
-    }
-    if (intPart.length > 3) {
-      intPart = intPart.slice(0, 3);
-    }
-    if (parts.length > 1) {
-      const decPart = parts[1].slice(0, 2);
-      return `${intPart || "0"}.${decPart}`;
-    }
-    return intPart;
-  }
-
-  function toDraftRows(list: PlatformConfig[]): PlatformDraftRow[] {
-    return list.map((p) => ({
-      slug: p.slug,
-      name: p.name,
-      markupInput: String(p.markupPct ?? 0),
-      commissionInput: String(p.commissionPct ?? 0),
-    }));
-  }
-
-  const [platformDraft, setPlatformDraft] = useState<PlatformDraftRow[]>(() =>
-    toDraftRows(initialSettings.platforms ?? [])
-  );
-  const [platformErrors, setPlatformErrors] = useState<
-    Record<number, PlatformRowErrors>
-  >({});
-  const [savingPlatforms, setSavingPlatforms] = useState(false);
 
   function validatePlatformRows(
     rows: PlatformDraftRow[]
@@ -268,6 +312,7 @@ export function UsersSettingsSection({
           name: trimmedName,
           markupPct: Math.round(markupVal * 100) / 100,
           commissionPct: Math.round(commVal * 100) / 100,
+          isActive: row.isActive,
         });
       }
     });
@@ -353,26 +398,31 @@ export function UsersSettingsSection({
     await persistQuickNotes([...current, trimmed]);
   }
 
-  async function handleLogoFileChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
-    if (!file.type.startsWith("image/")) {
-      onNotify("error", "Pilih file gambar (PNG, JPG, WebP, atau SVG)");
-      return;
-    }
-    if (file.size > 5 * 1024 * 1024) {
-      onNotify("error", "Ukuran file gambar maksimal 5MB");
-      return;
-    }
+  async function toggleBlindShiftClose() {
+    const nextVal = !settings.blindShiftClose;
+    setSavingShiftMode(true);
     try {
-      const dataUrl = await resizeImageToDataUrl(file);
-      setSettings((prev) => ({ ...prev, storeLogo: dataUrl }));
-    } catch (err) {
+      const res = await fetch("/api/settings/shift-mode", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ blindShiftClose: nextVal }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        onNotify("error", data.error || "Gagal mengubah mode tutup kasir");
+        return;
+      }
+      const updated = { ...settings, blindShiftClose: data.blindShiftClose };
+      setSettings(updated);
+      onSettingsUpdated(updated);
       onNotify(
-        "error",
-        err instanceof Error ? err.message : "Gagal memproses gambar logo"
+        "success",
+        nextVal ? "Mode Hitung Buta diaktifkan" : "Mode Hitung Buta dimatikan"
       );
+    } catch {
+      onNotify("error", "Koneksi gagal saat mengubah mode tutup kasir");
+    } finally {
+      setSavingShiftMode(false);
     }
   }
 
@@ -440,67 +490,767 @@ export function UsersSettingsSection({
     }
   }
 
-  async function confirmDeleteUser() {
-    if (!deleteTarget) return;
-    setDeletingUser(true);
+  async function setUserActiveStatus(target: User, nextActive: boolean) {
+    setUpdatingUserStatus(true);
     try {
-      const res = await fetch(`/api/users/${deleteTarget.id}`, {
-        method: "DELETE",
+      const res = await fetch(`/api/users/${target.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ isActive: nextActive }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        onNotify("error", data.error || "Gagal menghapus akun");
+        onNotify("error", data.error || "Gagal mengubah status akun");
         return;
       }
-      onNotify("success", `Akun "${deleteTarget.username}" dihapus`);
-      setDeleteTarget(null);
+      onNotify(
+        "success",
+        nextActive
+          ? `Akun "${target.username}" diaktifkan kembali`
+          : `Akun "${target.username}" dinonaktifkan`
+      );
+      setDeactivateTarget(null);
       await reloadUsers();
     } catch {
-      onNotify("error", "Koneksi gagal saat menghapus akun");
+      onNotify("error", "Koneksi gagal saat mengubah status akun");
     } finally {
-      setDeletingUser(false);
-    }
-  }
-
-  async function handleSaveSettings(e: React.FormEvent) {
-    e.preventDefault();
-    setSavingSettings(true);
-    try {
-      const res = await fetch("/api/settings", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(settings),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        onNotify("error", data.error || "Gagal menyimpan pengaturan");
-        return;
-      }
-      setSettings(data.settings);
-      onSettingsUpdated(data.settings);
-      if (data.settings?.storeName) {
-        document.title = `${data.settings.storeName} — Kasir POS & Stok`;
-      }
-      onNotify("success", "Pengaturan berhasil disimpan");
-    } catch {
-      onNotify("error", "Koneksi gagal saat menyimpan pengaturan");
-    } finally {
-      setSavingSettings(false);
+      setUpdatingUserStatus(false);
     }
   }
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-      {/* LEFT: User Management */}
-      <section className="lg:col-span-7 space-y-4">
-        <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+    <div className="space-y-5">
+      {/* Sub-tabs Bar */}
+      <div
+        role="tablist"
+        aria-label="Sub-menu Pengaturan"
+        className="bg-white rounded-xl border border-slate-200 p-1.5 flex items-center gap-1 overflow-x-auto"
+      >
+        {SUB_TABS.map((tab) => {
+          const Icon = tab.icon;
+          const active = subTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setSubTab(tab.id)}
+              className={`min-h-[40px] flex items-center gap-2 px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap transition cursor-pointer ${
+                active
+                  ? "bg-slate-900 text-white"
+                  : "text-slate-700 hover:bg-slate-100 hover:text-slate-900"
+              }`}
+            >
+              <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* SUB-TAB 1: PROFIL & STRUK (with Live Receipt Preview) */}
+      {subTab === "profile" && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          <form
+            onSubmit={handleSaveSettings}
+            className="lg:col-span-7 bg-white rounded-xl border border-slate-200 overflow-hidden"
+          >
+            <div className="px-5 py-4 border-b border-slate-200">
+              <h2 className="font-bold text-slate-900 text-base">
+                Profil Warung &amp; Header Struk
+              </h2>
+              <p className="text-xs text-slate-600 mt-0.5">
+                Informasi ini tampil pada header aplikasi, layar login, modal QRIS, dan struk belanja.
+              </p>
+            </div>
+
+            <div className="p-5 space-y-4">
+              {/* Brand Logo Upload */}
+              <div>
+                <span className="block text-xs font-semibold text-slate-700 mb-2">
+                  Logo Usaha
+                </span>
+                <div className="flex items-center gap-3.5">
+                  <BrandLogo
+                    logoUrl={settings.storeLogo}
+                    storeName={settings.storeName}
+                    size="lg"
+                  />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      ref={logoInputRef}
+                      id="setting-store-logo"
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                      onChange={handleLogoFileChange}
+                      className="sr-only"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => logoInputRef.current?.click()}
+                      className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-800 transition cursor-pointer whitespace-nowrap"
+                    >
+                      <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>
+                        {settings.storeLogo ? "Ganti Logo" : "Upload Logo"}
+                      </span>
+                    </button>
+                    {settings.storeLogo && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSettings((prev) => ({ ...prev, storeLogo: "" }))
+                        }
+                        className="min-h-[38px] inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-semibold text-red-800 transition cursor-pointer whitespace-nowrap"
+                      >
+                        <X className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Hapus</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Static QRIS Image Upload */}
+              <div className="pt-3 border-t border-slate-100">
+                <span className="block text-xs font-semibold text-slate-700 mb-2">
+                  Gambar QRIS Statis Toko
+                </span>
+                <div className="flex items-center gap-3.5">
+                  {settings.qrisImage ? (
+                    <img
+                      src={settings.qrisImage}
+                      alt="QRIS Toko"
+                      className="w-16 h-16 rounded-lg object-cover border border-slate-200 bg-white shrink-0"
+                    />
+                  ) : (
+                    <div className="w-16 h-16 rounded-lg border border-dashed border-slate-300 bg-slate-50 flex items-center justify-center text-slate-400 shrink-0">
+                      <QrCode className="w-6 h-6" aria-hidden="true" />
+                    </div>
+                  )}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      ref={qrisInputRef}
+                      id="setting-qris-image"
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      onChange={handleQrisFileChange}
+                      className="sr-only"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => qrisInputRef.current?.click()}
+                      className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-800 transition cursor-pointer whitespace-nowrap"
+                    >
+                      <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>
+                        {settings.qrisImage ? "Ganti QRIS" : "Upload QRIS"}
+                      </span>
+                    </button>
+                    {settings.qrisImage && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSettings((prev) => ({ ...prev, qrisImage: "" }))
+                        }
+                        className="min-h-[38px] inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-semibold text-red-800 transition cursor-pointer whitespace-nowrap"
+                      >
+                        <X className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Hapus</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <p className="text-xs text-slate-600 mt-1.5">
+                  Tampil di modal pembayaran QRIS kasir agar langsung bisa discan pembeli.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-2 border-t border-slate-100">
+                <div className="sm:col-span-2">
+                  <label
+                    htmlFor="setting-store-name"
+                    className="block text-xs font-semibold text-slate-700 mb-1"
+                  >
+                    Nama Usaha
+                  </label>
+                  <input
+                    id="setting-store-name"
+                    type="text"
+                    required
+                    maxLength={80}
+                    value={settings.storeName}
+                    onChange={(e) =>
+                      setSettings({ ...settings, storeName: e.target.value })
+                    }
+                    className="w-full min-h-[40px] rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-900 focus:border-blue-700"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="setting-store-address"
+                    className="block text-xs font-semibold text-slate-700 mb-1"
+                  >
+                    Alamat (tampil di struk)
+                  </label>
+                  <input
+                    id="setting-store-address"
+                    type="text"
+                    maxLength={150}
+                    value={settings.storeAddress}
+                    onChange={(e) =>
+                      setSettings({ ...settings, storeAddress: e.target.value })
+                    }
+                    className="w-full min-h-[40px] rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-700"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="setting-store-phone"
+                    className="block text-xs font-semibold text-slate-700 mb-1"
+                  >
+                    No. WhatsApp / Telepon
+                  </label>
+                  <input
+                    id="setting-store-phone"
+                    type="text"
+                    maxLength={40}
+                    value={settings.storePhone}
+                    onChange={(e) =>
+                      setSettings({ ...settings, storePhone: e.target.value })
+                    }
+                    className="w-full min-h-[40px] rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-700"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label
+                    htmlFor="setting-receipt-footer"
+                    className="block text-xs font-semibold text-slate-700 mb-1"
+                  >
+                    Pesan Bawah Struk
+                  </label>
+                  <textarea
+                    id="setting-receipt-footer"
+                    rows={2}
+                    maxLength={200}
+                    value={settings.receiptFooter}
+                    onChange={(e) =>
+                      setSettings({ ...settings, receiptFooter: e.target.value })
+                    }
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-700"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex justify-end">
+              <button
+                type="submit"
+                disabled={savingSettings}
+                className="min-h-[40px] inline-flex items-center justify-center gap-2 py-2 px-5 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-600 text-white text-xs sm:text-sm font-semibold cursor-pointer"
+              >
+                <Save className="w-4 h-4" aria-hidden="true" />
+                <span>
+                  {savingSettings ? "Menyimpan..." : "Simpan Pengaturan"}
+                </span>
+              </button>
+            </div>
+          </form>
+
+          {/* Live 58mm Thermal Receipt Preview */}
+          <div className="lg:col-span-5 space-y-4">
+            <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-slate-200 flex items-center gap-2">
+                <Receipt className="w-4 h-4 text-slate-700" aria-hidden="true" />
+                <h3 className="font-bold text-slate-900 text-sm">
+                  Preview Struk (58mm)
+                </h3>
+              </div>
+
+              <div className="p-5 bg-slate-50">
+                <div className="mx-auto max-w-[260px] bg-white border border-dashed border-slate-300 rounded-lg p-4 font-mono text-[11px] text-slate-900 shadow-xs">
+                  <div className="text-center pb-2.5 border-b border-dashed border-slate-300">
+                    <div className="font-bold text-xs uppercase tracking-wide">
+                      {settings.storeName || "NAMA WARUNG"}
+                    </div>
+                    {settings.storeAddress && (
+                      <div className="text-[10px] text-slate-600 mt-0.5">
+                        {settings.storeAddress}
+                      </div>
+                    )}
+                    {settings.storePhone && (
+                      <div className="text-[10px] text-slate-600">
+                        Telp: {settings.storePhone}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="py-2 border-b border-dashed border-slate-300 space-y-0.5 text-[10px]">
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">No Order</span>
+                      <span className="font-semibold">ORD-261203-001</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">Kasir</span>
+                      <span>Kasir 1</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">Pelanggan</span>
+                      <span>Meja 3</span>
+                    </div>
+                  </div>
+
+                  <div className="py-2 border-b border-dashed border-slate-300 space-y-1.5 text-[10px]">
+                    <div>
+                      <div className="font-semibold">Ayam Bakar (Paha)</div>
+                      <div className="text-slate-500 italic">* Pedas</div>
+                      <div className="flex justify-between">
+                        <span>2 x Rp 15.000</span>
+                        <span className="font-semibold">Rp 30.000</span>
+                      </div>
+                    </div>
+                    <div>
+                      <div className="font-semibold">Es Teh Manis</div>
+                      <div className="flex justify-between">
+                        <span>2 x Rp 5.000</span>
+                        <span className="font-semibold">Rp 10.000</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="py-2 border-b border-dashed border-slate-300 space-y-0.5 text-[10px]">
+                    <div className="flex justify-between text-xs font-bold">
+                      <span>TOTAL</span>
+                      <span>Rp 40.000</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">Bayar (Tunai)</span>
+                      <span>Rp 50.000</span>
+                    </div>
+                    <div className="flex justify-between font-bold">
+                      <span>Kembali</span>
+                      <span>Rp 10.000</span>
+                    </div>
+                  </div>
+
+                  <div className="pt-2.5 text-center text-[10px] text-slate-600">
+                    {settings.receiptFooter || "Terima kasih!"}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Quiet Storage Info */}
+            <details className="bg-white rounded-xl border border-slate-200 p-4 group">
+              <summary className="list-none flex items-center justify-between text-xs font-semibold text-slate-700 cursor-pointer select-none">
+                <span>
+                  Penyimpanan Data:{" "}
+                  <strong className="text-slate-900">
+                    {dbMode === "postgres" ? "Cloud Aktif" : "Lokal Perangkat"}
+                  </strong>
+                </span>
+                <ChevronDown className="w-4 h-4 text-slate-500 transition-transform group-open:rotate-180" />
+              </summary>
+              <p className="text-xs text-slate-600 leading-relaxed mt-2.5 pt-2.5 border-t border-slate-200">
+                {dbMode === "postgres"
+                  ? "Data tersimpan aman di database cloud (PostgreSQL melalui DATABASE_URL) dan siap diakses dari banyak perangkat."
+                  : "Data tersimpan otomatis secara lokal di .local-data/db.json. Untuk sinkronisasi antar perangkat saat online, hubungkan DATABASE_URL di server deployment."}
+              </p>
+            </details>
+          </div>
+        </div>
+      )}
+
+      {/* SUB-TAB 2: PLATFORM OJOL */}
+      {subTab === "platforms" && (
+        <div className="bg-white rounded-xl border border-slate-200 overflow-hidden max-w-3xl">
+          <div className="px-5 py-4 border-b border-slate-200">
+            <h2 className="font-bold text-slate-900 text-base">
+              Platform Ojol (GoFood, GrabFood, ShopeeFood)
+            </h2>
+            <p className="text-xs text-slate-600 mt-0.5">
+              <strong>Markup %</strong> menaikkan harga jual ojol otomatis (dibulatkan ke Rp 500).{" "}
+              <strong>Komisi %</strong> adalah potongan platform pada laporan. Nonaktifkan platform (alih-alih hapus) agar riwayat laporan tetap rapi.
+            </p>
+          </div>
+
+          <div className="p-5 space-y-3">
+            {platformDraft.length === 0 ? (
+              <p className="text-xs text-slate-500 italic">
+                Belum ada platform. Pilihan mode Ojol di kasir akan disembunyikan.
+              </p>
+            ) : (
+              <div className="hidden sm:flex items-center gap-2 text-[11px] font-semibold text-slate-500 px-0.5">
+                <span className="flex-1 min-w-0">Nama Platform</span>
+                <span className="w-24 shrink-0">Markup</span>
+                <span className="w-24 shrink-0">Komisi</span>
+                <span className="w-28 shrink-0 text-right">Status</span>
+              </div>
+            )}
+
+            {platformDraft.map((p, idx) => {
+              const rowErr = platformErrors[idx];
+              const rowErrMessages = [
+                rowErr?.name,
+                rowErr?.markup,
+                rowErr?.commission,
+              ].filter(Boolean);
+
+              return (
+                <div
+                  key={p.slug || `new-${idx}`}
+                  className={`space-y-1.5 rounded-lg p-2 -mx-2 transition ${
+                    !p.isActive ? "bg-slate-50/90 opacity-75" : ""
+                  }`}
+                >
+                  <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+                    <input
+                      type="text"
+                      aria-label={`Nama platform ${idx + 1}`}
+                      aria-invalid={Boolean(rowErr?.name)}
+                      maxLength={24}
+                      value={p.name}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setPlatformDraft((prev) =>
+                          prev.map((item, i) =>
+                            i === idx ? { ...item, name: val } : item
+                          )
+                        );
+                        if (rowErr?.name) {
+                          setPlatformErrors((prev) => ({
+                            ...prev,
+                            [idx]: { ...prev[idx], name: undefined },
+                          }));
+                        }
+                      }}
+                      placeholder="Contoh: GoFood"
+                      className={`flex-1 min-w-[140px] min-h-[40px] rounded-lg border bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-700 ${
+                        rowErr?.name ? "border-red-600" : "border-slate-300"
+                      }`}
+                    />
+                    <div className="relative w-24 shrink-0">
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        aria-label={`Markup ${p.name || "platform"} (persen)`}
+                        aria-invalid={Boolean(rowErr?.markup)}
+                        value={p.markupInput}
+                        onChange={(e) => {
+                          const val = sanitizePercentInput(e.target.value);
+                          setPlatformDraft((prev) =>
+                            prev.map((item, i) =>
+                              i === idx ? { ...item, markupInput: val } : item
+                            )
+                          );
+                          if (rowErr?.markup) {
+                            setPlatformErrors((prev) => ({
+                              ...prev,
+                              [idx]: { ...prev[idx], markup: undefined },
+                            }));
+                          }
+                        }}
+                        onBlur={() => {
+                          if (p.markupInput.trim() === "") {
+                            setPlatformDraft((prev) =>
+                              prev.map((item, i) =>
+                                i === idx
+                                  ? { ...item, markupInput: "0" }
+                                  : item
+                              )
+                            );
+                          }
+                        }}
+                        placeholder="0"
+                        className={`w-full min-h-[40px] rounded-lg border bg-white pl-3 pr-7 py-2 text-sm font-mono text-slate-900 tabular-nums focus:border-blue-700 ${
+                          rowErr?.markup ? "border-red-600" : "border-slate-300"
+                        }`}
+                      />
+                      <span
+                        aria-hidden="true"
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-500"
+                      >
+                        %
+                      </span>
+                    </div>
+                    <div className="relative w-24 shrink-0">
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        aria-label={`Komisi ${p.name || "platform"} (persen)`}
+                        aria-invalid={Boolean(rowErr?.commission)}
+                        value={p.commissionInput}
+                        onChange={(e) => {
+                          const val = sanitizePercentInput(e.target.value);
+                          setPlatformDraft((prev) =>
+                            prev.map((item, i) =>
+                              i === idx
+                                ? { ...item, commissionInput: val }
+                                : item
+                            )
+                          );
+                          if (rowErr?.commission) {
+                            setPlatformErrors((prev) => ({
+                              ...prev,
+                              [idx]: { ...prev[idx], commission: undefined },
+                            }));
+                          }
+                        }}
+                        onBlur={() => {
+                          if (p.commissionInput.trim() === "") {
+                            setPlatformDraft((prev) =>
+                              prev.map((item, i) =>
+                                i === idx
+                                  ? { ...item, commissionInput: "0" }
+                                  : item
+                              )
+                            );
+                          }
+                        }}
+                        placeholder="20"
+                        className={`w-full min-h-[40px] rounded-lg border bg-white pl-3 pr-7 py-2 text-sm font-mono text-slate-900 tabular-nums focus:border-blue-700 ${
+                          rowErr?.commission
+                            ? "border-red-600"
+                            : "border-slate-300"
+                        }`}
+                      />
+                      <span
+                        aria-hidden="true"
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-500"
+                      >
+                        %
+                      </span>
+                    </div>
+
+                    <div className="w-28 shrink-0 flex items-center justify-end gap-1.5">
+                      {p.isNew ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPlatformDraft((prev) =>
+                              prev.filter((_, i) => i !== idx)
+                            );
+                            setPlatformErrors({});
+                          }}
+                          aria-label="Batalkan baris platform baru"
+                          className="min-h-[38px] px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-red-50 hover:text-red-700 text-xs font-semibold cursor-pointer"
+                        >
+                          Batal
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={p.isActive}
+                          aria-label={`${p.isActive ? "Nonaktifkan" : "Aktifkan"} platform ${p.name}`}
+                          onClick={() =>
+                            setPlatformDraft((prev) =>
+                              prev.map((item, i) =>
+                                i === idx
+                                  ? { ...item, isActive: !item.isActive }
+                                  : item
+                              )
+                            )
+                          }
+                          className="inline-flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer whitespace-nowrap"
+                        >
+                          <span
+                            className={`w-9 h-5 rounded-full p-0.5 transition flex items-center ${
+                              p.isActive
+                                ? "bg-emerald-700 justify-end"
+                                : "bg-slate-300 justify-start"
+                            }`}
+                            aria-hidden="true"
+                          >
+                            <span className="w-4 h-4 rounded-full bg-white block" />
+                          </span>
+                          <span>{p.isActive ? "Aktif" : "Nonaktif"}</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {rowErrMessages.length > 0 && (
+                    <p
+                      role="alert"
+                      className="text-xs font-medium text-red-700 pl-0.5"
+                    >
+                      {rowErrMessages.join(" ")}
+                    </p>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              disabled={platformDraft.length >= 8}
+              onClick={() =>
+                setPlatformDraft((prev) => [
+                  ...prev,
+                  {
+                    slug: "",
+                    name: "",
+                    commissionInput: "20",
+                    markupInput: "0",
+                    isActive: true,
+                    isNew: true,
+                  },
+                ])
+              }
+              className="min-h-[40px] px-3.5 py-2 rounded-lg border border-dashed border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:border-slate-500 hover:text-slate-900 disabled:text-slate-400 disabled:cursor-not-allowed cursor-pointer"
+            >
+              + Tambah Platform
+            </button>
+            <button
+              type="button"
+              disabled={savingPlatforms}
+              onClick={savePlatforms}
+              className="min-h-[40px] inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-600 text-white text-xs sm:text-sm font-semibold cursor-pointer"
+            >
+              <Save className="w-4 h-4" aria-hidden="true" />
+              <span>
+                {savingPlatforms ? "Menyimpan..." : "Simpan Platform"}
+              </span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* SUB-TAB 3: KASIR & SHIFT */}
+      {subTab === "pos" && (
+        <div className="space-y-4 max-w-3xl">
+          {/* Custom Quick Notes Manager */}
+          <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200 flex items-start justify-between gap-2">
+              <div>
+                <h2 className="font-bold text-slate-900 text-base">
+                  Catatan Cepat Kasir
+                </h2>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  Tombol cepat saat mengisi catatan item di keranjang kasir (maksimal 12 item).
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={savingQuickNotes}
+                onClick={() =>
+                  persistQuickNotes([
+                    "Pedas",
+                    "Tidak Pedas",
+                    "Pisah Kuah/Sambal",
+                    "Kurangi Es",
+                  ])
+                }
+                className="text-xs font-semibold text-slate-500 hover:text-slate-900 cursor-pointer shrink-0"
+              >
+                Reset Default
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <div className="flex flex-wrap gap-2">
+                {(settings.quickNotes ?? []).length === 0 ? (
+                  <p className="text-xs text-slate-500 italic">
+                    Belum ada catatan cepat. Tambahkan di bawah.
+                  </p>
+                ) : (
+                  (settings.quickNotes ?? []).map((note) => (
+                    <span
+                      key={note}
+                      className="inline-flex items-center gap-1.5 pl-3 pr-1.5 py-1.5 rounded-lg bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-800"
+                    >
+                      <span>{note}</span>
+                      <button
+                        type="button"
+                        disabled={savingQuickNotes}
+                        onClick={() =>
+                          persistQuickNotes(
+                            (settings.quickNotes ?? []).filter((n) => n !== note)
+                          )
+                        }
+                        aria-label={`Hapus catatan cepat ${note}`}
+                        className="p-0.5 rounded hover:bg-red-100 hover:text-red-700 text-slate-500 cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </span>
+                  ))
+                )}
+              </div>
+
+              <form onSubmit={handleAddQuickNote} className="flex gap-2">
+                <input
+                  type="text"
+                  maxLength={30}
+                  value={newQuickNote}
+                  onChange={(e) => setNewQuickNote(e.target.value)}
+                  placeholder="Contoh: Tanpa Bawang, Extra Sambal..."
+                  className="flex-1 min-w-0 min-h-[40px] rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-700"
+                />
+                <button
+                  type="submit"
+                  disabled={
+                    savingQuickNotes ||
+                    !newQuickNote.trim() ||
+                    (settings.quickNotes ?? []).length >= 12
+                  }
+                  className="min-h-[40px] px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-500 text-white text-xs font-bold cursor-pointer shrink-0"
+                >
+                  Tambah
+                </button>
+              </form>
+            </div>
+          </div>
+
+          {/* Blind Shift Close Mode */}
+          <div className="bg-white rounded-xl border border-slate-200 p-5 flex items-start justify-between gap-4">
+            <div>
+              <h2 className="font-bold text-slate-900 text-base">
+                Mode Hitung Buta (Tutup Kasir)
+              </h2>
+              <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                Jika aktif, kasir mengisi jumlah uang fisik di laci terlebih dahulu tanpa melihat angka kas seharusnya, baru selisihnya ditampilkan setelah diinput.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={Boolean(settings.blindShiftClose)}
+              disabled={savingShiftMode}
+              onClick={toggleBlindShiftClose}
+              className="shrink-0 mt-0.5 cursor-pointer"
+              aria-label="Aktifkan mode hitung buta saat tutup kasir"
+            >
+              <span
+                className={`w-11 h-6 rounded-full p-0.5 transition flex items-center ${
+                  settings.blindShiftClose
+                    ? "bg-blue-700 justify-end"
+                    : "bg-slate-300 justify-start"
+                }`}
+              >
+                <span className="w-5 h-5 rounded-full bg-white block shadow-xs" />
+              </span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* SUB-TAB 4: PENGGUNA */}
+      {subTab === "users" && (
+        <div className="bg-white rounded-xl border border-slate-200 overflow-hidden max-w-3xl">
           <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
             <div>
               <h2 className="font-bold text-slate-900 text-base">
                 Akun Kasir &amp; Admin
               </h2>
               <p className="text-xs text-slate-600 mt-0.5">
-                Kelola akses login staf kasir dan pemilik.
+                Nonaktifkan akun staf yang sudah tidak bekerja (alih-alih hapus) agar nama kasir pada riwayat order &amp; shift tetap tercatat.
               </p>
             </div>
             <button
@@ -529,6 +1279,7 @@ export function UsersSettingsSection({
                   id="add-user-name"
                   type="text"
                   required
+                  maxLength={80}
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="Contoh: Budi (Kasir Sore)"
@@ -547,6 +1298,7 @@ export function UsersSettingsSection({
                   id="add-user-username"
                   type="text"
                   required
+                  maxLength={40}
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                   placeholder="kasir2"
@@ -605,7 +1357,7 @@ export function UsersSettingsSection({
                   className={`min-h-[38px] px-4 py-1.5 rounded-lg text-xs font-bold transition ${
                     addingUser
                       ? "bg-slate-200 text-slate-600 cursor-not-allowed"
-                      : "bg-blue-700 hover:bg-blue-800 text-white cursor-pointer"
+                      : "bg-slate-900 hover:bg-slate-800 text-white cursor-pointer"
                   }`}
                 >
                   {addingUser ? "Menyimpan..." : "Buat Akun"}
@@ -616,649 +1368,141 @@ export function UsersSettingsSection({
 
           {/* Users List */}
           <div className="divide-y divide-slate-200">
-            {users.map((u) => (
-              <div key={u.id} className="px-5 py-4 space-y-3">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-bold text-sm text-slate-900">
-                        {u.name}
-                      </span>
-                      <span
-                        className={`inline-flex items-center text-[11px] font-bold px-2 py-0.5 rounded-md uppercase whitespace-nowrap ${
-                          u.role === "admin"
-                            ? "bg-slate-900 text-white"
-                            : "bg-blue-100 text-blue-900"
-                        }`}
-                      >
-                        {u.role}
-                      </span>
-                      {u.id === currentUserId && (
-                        <span className="text-xs text-emerald-800 font-semibold">
-                          (Anda)
+            {users.map((u) => {
+              const isUserActive = u.isActive !== false;
+              return (
+                <div
+                  key={u.id}
+                  className={`px-5 py-4 space-y-3 ${
+                    !isUserActive ? "bg-slate-50/80" : ""
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={`font-bold text-sm ${
+                            isUserActive
+                              ? "text-slate-900"
+                              : "text-slate-500 line-through"
+                          }`}
+                        >
+                          {u.name}
                         </span>
-                      )}
+                        <span
+                          className={`inline-flex items-center text-[11px] font-bold px-2 py-0.5 rounded-md uppercase whitespace-nowrap ${
+                            u.role === "admin"
+                              ? "bg-slate-900 text-white"
+                              : "bg-blue-100 text-blue-900"
+                          }`}
+                        >
+                          {u.role}
+                        </span>
+                        {!isUserActive && (
+                          <span className="inline-flex items-center text-[11px] font-bold px-2 py-0.5 rounded-md bg-red-100 text-red-800 whitespace-nowrap">
+                            Nonaktif
+                          </span>
+                        )}
+                        {u.id === currentUserId && (
+                          <span className="text-xs text-emerald-800 font-semibold">
+                            (Anda)
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-xs font-mono text-slate-600 mt-0.5">
+                        @{u.username}
+                      </div>
                     </div>
-                    <div className="text-xs font-mono text-slate-600 mt-0.5">
-                      @{u.username}
-                    </div>
-                  </div>
 
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setResetUserId(resetUserId === u.id ? null : u.id);
-                        setNewPassword("");
-                      }}
-                      className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-100 cursor-pointer whitespace-nowrap shrink-0"
-                    >
-                      <KeyRound className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                      <span>Password</span>
-                    </button>
-
-                    {u.id !== currentUserId && (
+                    <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
-                        onClick={() => setDeleteTarget(u)}
-                        aria-label={`Hapus akun ${u.username}`}
-                        className="w-9 h-9 rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-red-50 hover:text-red-700 hover:border-red-300 flex items-center justify-center cursor-pointer shrink-0"
+                        onClick={() => {
+                          setResetUserId(resetUserId === u.id ? null : u.id);
+                          setNewPassword("");
+                        }}
+                        className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-100 cursor-pointer whitespace-nowrap shrink-0"
                       >
-                        <Trash2 className="w-4 h-4" aria-hidden="true" />
+                        <KeyRound className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        <span>Password</span>
                       </button>
-                    )}
-                  </div>
-                </div>
 
-                {resetUserId === u.id && (
-                  <div className="flex items-center gap-2 pt-1">
-                    <label htmlFor={`reset-pw-${u.id}`} className="sr-only">
-                      Password baru untuk {u.username}
-                    </label>
-                    <input
-                      id={`reset-pw-${u.id}`}
-                      type="password"
-                      value={newPassword}
-                      onChange={(e) => setNewPassword(e.target.value)}
-                      placeholder="Password baru (min. 4 karakter)"
-                      className="flex-1 min-h-[38px] rounded-lg border border-blue-700 px-3 py-1.5 text-xs text-slate-900 placeholder:text-slate-500"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => handleResetPassword(u.id)}
-                      className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold cursor-pointer whitespace-nowrap"
-                    >
-                      Simpan
-                    </button>
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* RIGHT: Store Settings & Quiet System Details */}
-      <section className="lg:col-span-5 space-y-4">
-        <form
-          onSubmit={handleSaveSettings}
-          className="bg-white rounded-xl border border-slate-200 p-5 space-y-4"
-        >
-          <div className="flex items-center gap-2">
-            <Store className="w-5 h-5 text-slate-800" aria-hidden="true" />
-            <h2 className="font-bold text-slate-900 text-base">General</h2>
-          </div>
-
-          <div className="space-y-3.5">
-            {/* Brand Logo Upload */}
-            <div>
-              <span className="block text-xs font-semibold text-slate-700 mb-2">
-                Logo (tampil di pojok kiri atas &amp; halaman login)
-              </span>
-              <div className="flex items-center gap-3.5">
-                <BrandLogo
-                  logoUrl={settings.storeLogo}
-                  storeName={settings.storeName}
-                  size="lg"
-                />
-                <div className="flex flex-wrap items-center gap-2">
-                  <input
-                    ref={logoInputRef}
-                    id="setting-store-logo"
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp,image/svg+xml"
-                    onChange={handleLogoFileChange}
-                    className="sr-only"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => logoInputRef.current?.click()}
-                    className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-800 transition cursor-pointer whitespace-nowrap"
-                  >
-                    <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>
-                      {settings.storeLogo ? "Ganti Logo" : "Upload Logo"}
-                    </span>
-                  </button>
-                  {settings.storeLogo && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setSettings((prev) => ({ ...prev, storeLogo: "" }))
-                      }
-                      className="min-h-[38px] inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-semibold text-red-800 transition cursor-pointer whitespace-nowrap"
-                    >
-                      <X className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Hapus</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-              <p className="text-xs text-slate-600 mt-1.5">
-                Format PNG, JPG, WebP, atau SVG. Klik <strong>Simpan Pengaturan</strong> setelah mengganti logo.
-              </p>
-            </div>
-
-            {/* Static QRIS Image Upload */}
-            <div className="pt-2 border-t border-slate-100">
-              <span className="block text-xs font-semibold text-slate-700 mb-2">
-                Gambar QRIS Toko (tampil di modal pembayaran QRIS kasir)
-              </span>
-              <div className="flex items-center gap-3.5">
-                {settings.qrisImage ? (
-                  <img
-                    src={settings.qrisImage}
-                    alt="QRIS Toko"
-                    className="w-16 h-16 rounded-lg object-cover border border-slate-200 bg-white shrink-0"
-                  />
-                ) : (
-                  <div className="w-16 h-16 rounded-lg border border-dashed border-slate-300 bg-slate-50 flex items-center justify-center text-slate-400 shrink-0">
-                    <QrCode className="w-6 h-6" aria-hidden="true" />
-                  </div>
-                )}
-                <div className="flex flex-wrap items-center gap-2">
-                  <input
-                    ref={qrisInputRef}
-                    id="setting-qris-image"
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp"
-                    onChange={handleQrisFileChange}
-                    className="sr-only"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => qrisInputRef.current?.click()}
-                    className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-800 transition cursor-pointer whitespace-nowrap"
-                  >
-                    <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>
-                      {settings.qrisImage ? "Ganti QRIS" : "Upload QRIS"}
-                    </span>
-                  </button>
-                  {settings.qrisImage && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setSettings((prev) => ({ ...prev, qrisImage: "" }))
-                      }
-                      className="min-h-[38px] inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-semibold text-red-800 transition cursor-pointer whitespace-nowrap"
-                    >
-                      <X className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Hapus</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-              <p className="text-xs text-slate-600 mt-1.5">
-                Opsional. Upload gambar QRIS statis warung agar bisa langsung discan pembeli saat kasir memilih QRIS.
-              </p>
-            </div>
-
-            <div>
-              <label
-                htmlFor="setting-store-name"
-                className="block text-xs font-semibold text-slate-700 mb-1"
-              >
-                Nama Usaha
-              </label>
-              <input
-                id="setting-store-name"
-                type="text"
-                required
-                value={settings.storeName}
-                onChange={(e) =>
-                  setSettings({ ...settings, storeName: e.target.value })
-                }
-                className="w-full min-h-[40px] rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-900 focus:border-blue-700"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="setting-store-address"
-                className="block text-xs font-semibold text-slate-700 mb-1"
-              >
-                Alamat (tampil di struk)
-              </label>
-              <input
-                id="setting-store-address"
-                type="text"
-                value={settings.storeAddress}
-                onChange={(e) =>
-                  setSettings({ ...settings, storeAddress: e.target.value })
-                }
-                className="w-full min-h-[40px] rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-700"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="setting-store-phone"
-                className="block text-xs font-semibold text-slate-700 mb-1"
-              >
-                No. WhatsApp / Telepon
-              </label>
-              <input
-                id="setting-store-phone"
-                type="text"
-                value={settings.storePhone}
-                onChange={(e) =>
-                  setSettings({ ...settings, storePhone: e.target.value })
-                }
-                className="w-full min-h-[40px] rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-700"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="setting-receipt-footer"
-                className="block text-xs font-semibold text-slate-700 mb-1"
-              >
-                Pesan Bawah Struk
-              </label>
-              <textarea
-                id="setting-receipt-footer"
-                rows={2}
-                value={settings.receiptFooter}
-                onChange={(e) =>
-                  setSettings({ ...settings, receiptFooter: e.target.value })
-                }
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-700"
-              />
-            </div>
-          </div>
-
-          <button
-            type="submit"
-            disabled={savingSettings}
-            className="w-full min-h-[44px] flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-600 text-white text-sm font-semibold cursor-pointer"
-          >
-            <Save className="w-4 h-4" aria-hidden="true" />
-            <span>
-              {savingSettings ? "Menyimpan..." : "Simpan Pengaturan"}
-            </span>
-          </button>
-        </form>
-
-        {/* Custom Quick Notes Manager */}
-        <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-3.5">
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <h3 className="font-bold text-slate-900 text-sm">
-                Catatan Cepat Kasir
-              </h3>
-              <p className="text-xs text-slate-600 mt-0.5">
-                Tombol cepat di keranjang kasir (maksimal 12 item).
-              </p>
-            </div>
-            <button
-              type="button"
-              disabled={savingQuickNotes}
-              onClick={() =>
-                persistQuickNotes([
-                  "Pedas",
-                  "Tidak Pedas",
-                  "Pisah Kuah/Sambal",
-                  "Kurangi Es",
-                ])
-              }
-              className="text-xs font-semibold text-slate-500 hover:text-slate-900 cursor-pointer shrink-0"
-            >
-              Reset Default
-            </button>
-          </div>
-
-          <div className="flex flex-wrap gap-2">
-            {(settings.quickNotes ?? []).length === 0 ? (
-              <p className="text-xs text-slate-500 italic">
-                Belum ada catatan cepat. Tambahkan di bawah.
-              </p>
-            ) : (
-              (settings.quickNotes ?? []).map((note) => (
-                <span
-                  key={note}
-                  className="inline-flex items-center gap-1.5 pl-3 pr-1.5 py-1.5 rounded-lg bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-800"
-                >
-                  <span>{note}</span>
-                  <button
-                    type="button"
-                    disabled={savingQuickNotes}
-                    onClick={() =>
-                      persistQuickNotes(
-                        (settings.quickNotes ?? []).filter((n) => n !== note)
-                      )
-                    }
-                    aria-label={`Hapus catatan cepat ${note}`}
-                    className="p-0.5 rounded hover:bg-red-100 hover:text-red-700 text-slate-500 cursor-pointer"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </span>
-              ))
-            )}
-          </div>
-
-          <form onSubmit={handleAddQuickNote} className="flex gap-2">
-            <input
-              type="text"
-              maxLength={30}
-              value={newQuickNote}
-              onChange={(e) => setNewQuickNote(e.target.value)}
-              placeholder="Contoh: Tanpa Bawang, Extra Sambal..."
-              className="flex-1 min-w-0 min-h-[40px] rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-700"
-            />
-            <button
-              type="submit"
-              disabled={
-                savingQuickNotes ||
-                !newQuickNote.trim() ||
-                (settings.quickNotes ?? []).length >= 12
-              }
-              className="min-h-[40px] px-4 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 disabled:bg-slate-200 disabled:text-slate-500 text-white text-xs font-bold cursor-pointer shrink-0"
-            >
-              Tambah
-            </button>
-          </form>
-        </div>
-
-        {/* Ojol Platform Manager */}
-        <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-3.5">
-          <div>
-            <h3 className="font-bold text-slate-900 text-sm">
-              Platform Ojol (GoFood, GrabFood, ShopeeFood)
-            </h3>
-            <p className="text-xs text-slate-600 mt-0.5">
-              <strong>Markup %</strong> menaikkan harga jual ojol otomatis
-              (dibulatkan ke Rp 500, misal +25% untuk menutup komisi 20%).{" "}
-              <strong>Komisi %</strong> adalah potongan platform pada laporan.
-            </p>
-          </div>
-
-          <div className="space-y-2">
-            {platformDraft.length === 0 ? (
-              <p className="text-xs text-slate-500 italic">
-                Belum ada platform. Pilihan Sumber Order di kasir akan
-                disembunyikan.
-              </p>
-            ) : (
-              <div className="flex items-center gap-2 text-[11px] font-semibold text-slate-500 px-0.5">
-                <span className="flex-1 min-w-0">Nama Platform</span>
-                <span className="w-24 shrink-0">Markup</span>
-                <span className="w-24 shrink-0">Komisi</span>
-                <span className="w-10 shrink-0" aria-hidden="true" />
-              </div>
-            )}
-            {platformDraft.map((p, idx) => {
-              const rowErr = platformErrors[idx];
-              const rowErrMessages = [
-                rowErr?.name,
-                rowErr?.markup,
-                rowErr?.commission,
-              ].filter(Boolean);
-
-              return (
-                <div key={p.slug || `new-${idx}`} className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="text"
-                      aria-label={`Nama platform ${idx + 1}`}
-                      aria-invalid={Boolean(rowErr?.name)}
-                      maxLength={24}
-                      value={p.name}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setPlatformDraft((prev) =>
-                          prev.map((item, i) =>
-                            i === idx ? { ...item, name: val } : item
-                          )
-                        );
-                        if (rowErr?.name) {
-                          setPlatformErrors((prev) => ({
-                            ...prev,
-                            [idx]: { ...prev[idx], name: undefined },
-                          }));
-                        }
-                      }}
-                      placeholder="Contoh: GoFood"
-                      className={`flex-1 min-w-0 min-h-[40px] rounded-lg border px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-700 ${
-                        rowErr?.name ? "border-red-600" : "border-slate-300"
-                      }`}
-                    />
-                    <div className="relative w-24 shrink-0">
-                      <input
-                        type="text"
-                        inputMode="decimal"
-                        aria-label={`Markup ${p.name || "platform"} (persen)`}
-                        aria-invalid={Boolean(rowErr?.markup)}
-                        value={p.markupInput}
-                        onChange={(e) => {
-                          const val = sanitizePercentInput(e.target.value);
-                          setPlatformDraft((prev) =>
-                            prev.map((item, i) =>
-                              i === idx ? { ...item, markupInput: val } : item
-                            )
-                          );
-                          if (rowErr?.markup) {
-                            setPlatformErrors((prev) => ({
-                              ...prev,
-                              [idx]: { ...prev[idx], markup: undefined },
-                            }));
-                          }
-                        }}
-                        onBlur={() => {
-                          if (p.markupInput.trim() === "") {
-                            setPlatformDraft((prev) =>
-                              prev.map((item, i) =>
-                                i === idx
-                                  ? { ...item, markupInput: "0" }
-                                  : item
-                              )
-                            );
-                          }
-                        }}
-                        placeholder="0"
-                        className={`w-full min-h-[40px] rounded-lg border pl-3 pr-7 py-2 text-sm font-mono text-slate-900 tabular-nums focus:border-blue-700 ${
-                          rowErr?.markup ? "border-red-600" : "border-slate-300"
-                        }`}
-                      />
-                      <span
-                        aria-hidden="true"
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-500"
-                      >
-                        %
-                      </span>
+                      {u.id !== currentUserId &&
+                        (isUserActive ? (
+                          <button
+                            type="button"
+                            disabled={updatingUserStatus}
+                            onClick={() => setDeactivateTarget(u)}
+                            className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
+                          >
+                            <UserX className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            <span>Nonaktifkan</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={updatingUserStatus}
+                            onClick={() => setUserActiveStatus(u, true)}
+                            className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
+                          >
+                            <UserCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            <span>Aktifkan</span>
+                          </button>
+                        ))}
                     </div>
-                    <div className="relative w-24 shrink-0">
-                      <input
-                        type="text"
-                        inputMode="decimal"
-                        aria-label={`Komisi ${p.name || "platform"} (persen)`}
-                        aria-invalid={Boolean(rowErr?.commission)}
-                        value={p.commissionInput}
-                        onChange={(e) => {
-                          const val = sanitizePercentInput(e.target.value);
-                          setPlatformDraft((prev) =>
-                            prev.map((item, i) =>
-                              i === idx
-                                ? { ...item, commissionInput: val }
-                                : item
-                            )
-                          );
-                          if (rowErr?.commission) {
-                            setPlatformErrors((prev) => ({
-                              ...prev,
-                              [idx]: { ...prev[idx], commission: undefined },
-                            }));
-                          }
-                        }}
-                        onBlur={() => {
-                          if (p.commissionInput.trim() === "") {
-                            setPlatformDraft((prev) =>
-                              prev.map((item, i) =>
-                                i === idx
-                                  ? { ...item, commissionInput: "0" }
-                                  : item
-                              )
-                            );
-                          }
-                        }}
-                        placeholder="20"
-                        className={`w-full min-h-[40px] rounded-lg border pl-3 pr-7 py-2 text-sm font-mono text-slate-900 tabular-nums focus:border-blue-700 ${
-                          rowErr?.commission
-                            ? "border-red-600"
-                            : "border-slate-300"
-                        }`}
-                      />
-                      <span
-                        aria-hidden="true"
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-500"
-                      >
-                        %
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPlatformDraft((prev) =>
-                          prev.filter((_, i) => i !== idx)
-                        );
-                        setPlatformErrors({});
-                      }}
-                      aria-label={`Hapus platform ${p.name}`}
-                      className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg border border-slate-300 bg-white text-red-700 hover:bg-red-50 cursor-pointer shrink-0"
-                    >
-                      <Trash2 className="w-4 h-4" aria-hidden="true" />
-                    </button>
                   </div>
-                  {rowErrMessages.length > 0 && (
-                    <p
-                      role="alert"
-                      className="text-xs font-medium text-red-700 pl-0.5"
-                    >
-                      {rowErrMessages.join(" ")}
-                    </p>
+
+                  {resetUserId === u.id && (
+                    <div className="flex items-center gap-2 pt-1">
+                      <label htmlFor={`reset-pw-${u.id}`} className="sr-only">
+                        Password baru untuk {u.username}
+                      </label>
+                      <input
+                        id={`reset-pw-${u.id}`}
+                        type="password"
+                        value={newPassword}
+                        onChange={(e) => setNewPassword(e.target.value)}
+                        placeholder="Password baru (min. 4 karakter)"
+                        className="flex-1 min-h-[38px] rounded-lg border border-blue-700 bg-white px-3 py-1.5 text-xs text-slate-900 placeholder:text-slate-500"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleResetPassword(u.id)}
+                        className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold cursor-pointer whitespace-nowrap"
+                      >
+                        Simpan
+                      </button>
+                    </div>
                   )}
                 </div>
               );
             })}
           </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <button
-              type="button"
-              disabled={platformDraft.length >= 8}
-              onClick={() =>
-                setPlatformDraft((prev) => [
-                  ...prev,
-                  {
-                    slug: "",
-                    name: "",
-                    commissionInput: "20",
-                    markupInput: "0",
-                  },
-                ])
-              }
-              className="min-h-[38px] px-3.5 py-1.5 rounded-lg border border-dashed border-slate-300 text-xs font-semibold text-slate-700 hover:border-slate-500 hover:text-slate-900 disabled:text-slate-400 disabled:cursor-not-allowed cursor-pointer"
-            >
-              + Tambah Platform
-            </button>
-            <button
-              type="button"
-              disabled={savingPlatforms}
-              onClick={savePlatforms}
-              className="min-h-[38px] px-4 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-600 text-white text-xs font-bold cursor-pointer"
-            >
-              {savingPlatforms ? "Menyimpan..." : "Simpan Platform"}
-            </button>
-          </div>
         </div>
+      )}
 
-        {/* Shift Closing Mode (Blind Count Toggle) */}
-        <div className="bg-white rounded-xl border border-slate-200 p-5 flex items-start justify-between gap-4">
-          <div>
-            <h3 className="font-bold text-slate-900 text-sm">
-              Mode Hitung Buta (Tutup Kasir)
-            </h3>
-            <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
-              Jika aktif, kasir mengisi jumlah uang fisik di laci terlebih
-              dahulu tanpa melihat angka kas seharusnya, baru selisihnya
-              ditampilkan.
-            </p>
-          </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={Boolean(settings.blindShiftClose)}
-            disabled={savingShiftMode}
-            onClick={toggleBlindShiftClose}
-            className="shrink-0 mt-0.5 cursor-pointer"
-            aria-label="Aktifkan mode hitung buta saat tutup kasir"
-          >
-            <span
-              className={`w-11 h-6 rounded-full p-0.5 transition flex items-center ${
-                settings.blindShiftClose
-                  ? "bg-blue-700 justify-end"
-                  : "bg-slate-300 justify-start"
-              }`}
-            >
-              <span className="w-5 h-5 rounded-full bg-white block shadow-xs" />
-            </span>
-          </button>
-        </div>
-
-        {/* Quiet Collapsible System Storage Info (no developer jargon dominating owner UI) */}
-        <details className="bg-white rounded-xl border border-slate-200 p-4 group">
-          <summary className="list-none flex items-center justify-between text-xs font-semibold text-slate-700 cursor-pointer select-none">
-            <span>
-              Penyimpanan Data:{" "}
-              <strong className="text-slate-900">
-                {dbMode === "postgres" ? "Cloud Aktif" : "Lokal Perangkat"}
-              </strong>
-            </span>
-            <ChevronDown className="w-4 h-4 text-slate-500 transition-transform group-open:rotate-180" />
-          </summary>
-          <p className="text-xs text-slate-600 leading-relaxed mt-2.5 pt-2.5 border-t border-slate-200">
-            {dbMode === "postgres"
-              ? "Data tersimpan aman di database cloud (PostgreSQL melalui DATABASE_URL) dan siap diakses dari banyak perangkat."
-              : "Data tersimpan otomatis secara lokal di .local-data/db.json. Untuk sinkronisasi antar perangkat saat online, hubungkan DATABASE_URL di server deployment."}
-          </p>
-        </details>
-      </section>
-
-      {/* Consistent Delete Confirmation Modal */}
+      {/* Deactivate User Confirmation Modal */}
       <ConfirmModal
-        open={deleteTarget !== null}
-        title={deleteTarget ? `Hapus akun "${deleteTarget.username}"?` : ""}
-        description={
-          deleteTarget
-            ? `Akun ${deleteTarget.name} (@${deleteTarget.username}) tidak lagi bisa masuk ke aplikasi kasir.`
+        open={deactivateTarget !== null}
+        title={
+          deactivateTarget
+            ? `Nonaktifkan akun "${deactivateTarget.username}"?`
             : ""
         }
-        confirmLabel="Ya, Hapus Akun"
+        description={
+          deactivateTarget
+            ? `Akun ${deactivateTarget.name} (@${deactivateTarget.username}) akan langsung keluar dan tidak bisa login lagi, tetapi riwayat order & shift atas namanya tetap aman. Akun bisa diaktifkan kembali kapan saja.`
+            : ""
+        }
+        confirmLabel="Ya, Nonaktifkan"
         tone="danger"
-        loading={deletingUser}
-        onClose={() => setDeleteTarget(null)}
-        onConfirm={confirmDeleteUser}
+        loading={updatingUserStatus}
+        onClose={() => setDeactivateTarget(null)}
+        onConfirm={() => {
+          if (deactivateTarget) {
+            setUserActiveStatus(deactivateTarget, false);
+          }
+        }}
       />
     </div>
   );

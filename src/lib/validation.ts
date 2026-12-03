@@ -8,6 +8,7 @@ import type {
   CreateOrderInput,
   CreateShiftAdjustmentInput,
   CreateUserInput,
+  MenuBundleItem,
   OpenShiftInput,
   OrderStatus,
   PaymentMethod,
@@ -261,9 +262,61 @@ export function validatePlatforms(raw: unknown): PlatformConfig[] {
       name,
       commissionPct: Math.round(commissionPct * 100) / 100,
       markupPct: Math.round(markupPct * 100) / 100,
+      isActive: item.isActive === undefined ? true : Boolean(item.isActive),
     });
   }
   return result;
+}
+
+function validatePlatformPrices(raw: unknown): Record<string, number> {
+  if (!isRecord(raw)) {
+    throw new AppError("Format harga ojol khusus tidak valid", 400);
+  }
+  const out: Record<string, number> = {};
+  const entries = Object.entries(raw);
+  if (entries.length > 20) {
+    throw new AppError("Terlalu banyak override harga platform", 400);
+  }
+  for (const [slug, val] of entries) {
+    if (!/^[a-z0-9-]{1,30}$/.test(slug)) continue;
+    if (val === "" || val === null || val === undefined) continue;
+    const num = Number(val);
+    if (!Number.isFinite(num) || num < 0 || num > 9_999_999) {
+      throw new AppError("Harga ojol khusus harus antara Rp 0 sampai Rp 9.999.999", 400);
+    }
+    if (num > 0) {
+      out[slug] = Math.round(num);
+    }
+  }
+  return out;
+}
+
+function validateBundleItems(raw: unknown): MenuBundleItem[] {
+  if (!Array.isArray(raw)) {
+    throw new AppError("Format isi paket tidak valid", 400);
+  }
+  if (raw.length > 20) {
+    throw new AppError("Maksimal 20 item dalam satu paket", 400);
+  }
+  const merged = new Map<number, number>();
+  for (const item of raw) {
+    if (!isRecord(item)) {
+      throw new AppError("Format komponen paket tidak valid", 400);
+    }
+    const menuId = Number(item.menuId);
+    const quantity = Number(item.quantity);
+    if (!Number.isInteger(menuId) || menuId <= 0) {
+      throw new AppError("ID menu komponen paket tidak valid", 400);
+    }
+    if (!Number.isInteger(quantity) || quantity < 1 || quantity > 50) {
+      throw new AppError("Jumlah komponen paket harus antara 1 sampai 50", 400);
+    }
+    merged.set(menuId, (merged.get(menuId) ?? 0) + quantity);
+  }
+  return Array.from(merged.entries()).map(([menuId, quantity]) => ({
+    menuId,
+    quantity,
+  }));
 }
 
 export function validateCreateMenuInput(
@@ -297,15 +350,25 @@ export function validateCreateMenuInput(
     body.imageUrl !== undefined
       ? validateImageDataUrl(body.imageUrl, "Foto menu")
       : undefined;
+  const platformPrices =
+    body.platformPrices !== undefined
+      ? validatePlatformPrices(body.platformPrices)
+      : undefined;
+  const bundleItems =
+    body.bundleItems !== undefined
+      ? validateBundleItems(body.bundleItems)
+      : undefined;
 
   return {
     name,
     category,
     price: Math.round(price),
-    trackStock,
-    stock: Math.trunc(stock),
+    trackStock: bundleItems && bundleItems.length > 0 ? false : trackStock,
+    stock: bundleItems && bundleItems.length > 0 ? 0 : Math.trunc(stock),
     sortOrder: sortOrder !== undefined ? Math.trunc(sortOrder) : undefined,
     imageUrl,
+    platformPrices,
+    bundleItems,
   };
 }
 
@@ -338,6 +401,9 @@ export function validateUpdateMenuInput(
   if (body.isActive !== undefined) {
     out.isActive = Boolean(body.isActive);
   }
+  if (body.isArchived !== undefined) {
+    out.isArchived = Boolean(body.isArchived);
+  }
   if (body.sortOrder !== undefined) {
     const sortOrder = Number(body.sortOrder);
     if (!Number.isFinite(sortOrder) || sortOrder < 0 || sortOrder > 10_000) {
@@ -347,6 +413,15 @@ export function validateUpdateMenuInput(
   }
   if (body.imageUrl !== undefined) {
     out.imageUrl = validateImageDataUrl(body.imageUrl, "Foto menu");
+  }
+  if (body.platformPrices !== undefined) {
+    out.platformPrices = validatePlatformPrices(body.platformPrices);
+  }
+  if (body.bundleItems !== undefined) {
+    out.bundleItems = validateBundleItems(body.bundleItems);
+    if (out.bundleItems.length > 0) {
+      out.trackStock = false;
+    }
   }
   return out;
 }
@@ -444,6 +519,9 @@ export function validateUpdateUserInput(
       throw new AppError("Role harus admin atau kasir", 400);
     }
     out.role = body.role as UserRole;
+  }
+  if (body.isActive !== undefined) {
+    out.isActive = Boolean(body.isActive);
   }
   if (body.password !== undefined && body.password !== "") {
     if (typeof body.password !== "string" || body.password.length < 4 || body.password.length > 128) {

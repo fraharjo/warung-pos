@@ -42,19 +42,28 @@ export function StockSection({
 }: StockSectionProps) {
   const today = getTodayWIB();
   const openingModalTitleId = useId();
+  const reduceModalTitleId = useId();
   const [stockMenus, setStockMenus] = useState<Menu[]>(initialStockMenus);
   const [logs, setLogs] = useState<StockLog[]>(initialLogs);
   const [savingId, setSavingId] = useState<number | null>(null);
 
   // Per-menu adjustment form state
   const [customInputs, setCustomInputs] = useState<
-    Record<number, { qty: string; note: string; reduceReason: string }>
+    Record<number, { qty: string; note: string }>
   >({});
 
   // Quick-add confirmation modal state
   const [pendingQuick, setPendingQuick] = useState<PendingQuickAdjust | null>(
     null
   );
+
+  // Manual reduction reason popup modal state
+  const [reduceTarget, setReduceTarget] = useState<{
+    menu: Menu;
+    qty: number;
+  } | null>(null);
+  const [reduceReason, setReduceReason] = useState<string>(REDUCTION_REASONS[0]);
+  const [reduceNote, setReduceNote] = useState("");
 
   // Set daily opening stock modal state
   const [openingModalOpen, setOpeningModalOpen] = useState(false);
@@ -117,11 +126,7 @@ export function StockSection({
       onNotify("success", "Stok berhasil diperbarui");
       setCustomInputs((prev) => ({
         ...prev,
-        [menuId]: {
-          qty: "",
-          note: "",
-          reduceReason: prev[menuId]?.reduceReason || REDUCTION_REASONS[0],
-        },
+        [menuId]: { qty: "", note: "" },
       }));
       setCurrentPage(1);
       await reloadStock();
@@ -218,11 +223,7 @@ export function StockSection({
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {stockMenus.map((menu) => {
-            const form = customInputs[menu.id] ?? {
-              qty: "",
-              note: "",
-              reduceReason: REDUCTION_REASONS[0],
-            };
+            const form = customInputs[menu.id] ?? { qty: "", note: "" };
             const qtyNum = Math.trunc(Number(form.qty)) || 0;
             const hasTodayOpening =
               menu.dailyOpeningDate === today &&
@@ -377,35 +378,6 @@ export function StockSection({
                     </div>
                   </div>
 
-                  {/* Alasan pengurangan manual */}
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-[11px] font-semibold text-slate-600 mr-0.5">
-                      Alasan kurangi:
-                    </span>
-                    {REDUCTION_REASONS.map((reason) => {
-                      const active = form.reduceReason === reason;
-                      return (
-                        <button
-                          key={reason}
-                          type="button"
-                          onClick={() =>
-                            setCustomInputs((prev) => ({
-                              ...prev,
-                              [menu.id]: { ...form, reduceReason: reason },
-                            }))
-                          }
-                          className={`px-2.5 py-1 rounded-md text-[11px] font-semibold border transition cursor-pointer ${
-                            active
-                              ? "bg-red-50 border-red-300 text-red-800"
-                              : "bg-white border-slate-200 text-slate-700 hover:bg-slate-50"
-                          }`}
-                        >
-                          {reason}
-                        </button>
-                      );
-                    })}
-                  </div>
-
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
@@ -434,15 +406,9 @@ export function StockSection({
                       type="button"
                       disabled={savingId === menu.id || qtyNum <= 0}
                       onClick={() => {
-                        const composedNote = form.note.trim()
-                          ? `${form.reduceReason} — ${form.note.trim()}`
-                          : form.reduceReason;
-                        handleAdjust(
-                          menu.id,
-                          -qtyNum,
-                          "adjustment",
-                          composedNote
-                        );
+                        setReduceTarget({ menu, qty: qtyNum });
+                        setReduceReason(REDUCTION_REASONS[0]);
+                        setReduceNote(form.note.trim());
                       }}
                       className="min-h-[40px] flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-white hover:bg-red-50 hover:text-red-800 hover:border-red-300 border border-slate-300 disabled:bg-slate-100 disabled:text-slate-500 disabled:border-slate-200 disabled:cursor-not-allowed text-slate-800 text-xs font-bold transition cursor-pointer whitespace-nowrap"
                     >
@@ -790,6 +756,130 @@ export function StockSection({
                 }`}
               >
                 {savingOpening ? "Menyimpan..." : "Simpan Stok Awal"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Popup Kecil: Alasan Pengurangan Stok */}
+      {reduceTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-4"
+          onClick={() => {
+            if (savingId === null) setReduceTarget(null);
+          }}
+          role="presentation"
+        >
+          <form
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby={reduceModalTitleId}
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!reduceTarget) return;
+              const detail = reduceNote.trim();
+              if (reduceReason === "Lainnya" && !detail) {
+                onNotify("error", "Tuliskan alasan pengurangan stok");
+                return;
+              }
+              const composedNote =
+                reduceReason === "Lainnya"
+                  ? detail
+                  : detail
+                  ? `${reduceReason} — ${detail}`
+                  : reduceReason;
+              const target = reduceTarget;
+              setReduceTarget(null);
+              await handleAdjust(
+                target.menu.id,
+                -target.qty,
+                "adjustment",
+                composedNote
+              );
+            }}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm bg-white rounded-xl shadow-2xl overflow-hidden"
+          >
+            <div className="px-5 py-3.5 bg-red-50 border-b border-red-200 flex items-center justify-between gap-2">
+              <h2
+                id={reduceModalTitleId}
+                className="font-bold text-sm text-red-900 truncate"
+              >
+                Kurangi −{reduceTarget.qty} {reduceTarget.menu.name}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setReduceTarget(null)}
+                aria-label="Tutup dialog pengurangan"
+                className="p-1 rounded-lg text-red-700 hover:bg-red-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-3.5">
+              <div>
+                <div className="text-xs font-semibold text-slate-800 mb-2">
+                  Pilih Alasan Pengurangan
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {REDUCTION_REASONS.map((reason) => {
+                    const active = reduceReason === reason;
+                    return (
+                      <button
+                        key={reason}
+                        type="button"
+                        onClick={() => setReduceReason(reason)}
+                        className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold border transition cursor-pointer ${
+                          active
+                            ? "bg-red-700 border-red-700 text-white"
+                            : "bg-white border-slate-300 text-slate-800 hover:bg-slate-50"
+                        }`}
+                      >
+                        {reason}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="reduce-stock-note"
+                  className="block text-xs font-semibold text-slate-700 mb-1"
+                >
+                  {reduceReason === "Lainnya"
+                    ? "Keterangan (Wajib)"
+                    : "Catatan Tambahan (Opsional)"}
+                </label>
+                <input
+                  id="reduce-stock-note"
+                  type="text"
+                  maxLength={100}
+                  required={reduceReason === "Lainnya"}
+                  value={reduceNote}
+                  onChange={(e) => setReduceNote(e.target.value)}
+                  placeholder="Contoh: Jatuh saat penyajian"
+                  className="w-full min-h-[40px] rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-500 focus:border-red-600"
+                />
+              </div>
+            </div>
+
+            <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setReduceTarget(null)}
+                className="min-h-[38px] px-3.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-100 cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={savingId === reduceTarget.menu.id}
+                className="min-h-[38px] px-4 py-1.5 rounded-lg bg-red-700 hover:bg-red-800 text-white text-xs font-bold cursor-pointer"
+              >
+                Konfirmasi Kurangi
               </button>
             </div>
           </form>

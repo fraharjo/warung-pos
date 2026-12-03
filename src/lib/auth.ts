@@ -106,10 +106,10 @@ export async function getSession(): Promise<SessionUser | null> {
   const parsed = parseSessionToken(token);
   if (!parsed) return null;
 
-  // Validasi ke database agar akun yang dihapus, berubah role, atau ganti password langsung logout
+  // Validasi ke database agar akun yang dinonaktifkan, dihapus, berubah role, atau ganti password langsung logout
   const { getDb } = await import("./db");
   const dbUser = await getDb().findUserById(parsed.user.userId);
-  if (!dbUser) return null;
+  if (!dbUser || dbUser.isActive === false) return null;
   if (dbUser.role !== parsed.user.role) return null;
 
   if (dbUser.passwordChangedAt) {

@@ -21,6 +21,7 @@ import type {
   CreateShiftAdjustmentInput,
   CreateUserInput,
   Menu,
+  MenuBundleItem,
   MenuCategory,
   MenuSalesSummary,
   OpenShiftInput,
@@ -49,10 +50,10 @@ import { computeShiftSummary } from "../shifts";
 import type { DatabaseAdapter, RateLimitResult } from "./interface";
 import {
   buildChannelBreakdown,
-  computeChannelPrice,
   DEFAULT_PLATFORMS,
   DIRECT_CHANNEL,
   DIRECT_CHANNEL_NAME,
+  getMenuChannelPrice,
 } from "../channels";
 import {
   DEFAULT_CATEGORIES,
@@ -101,9 +102,51 @@ function parsePlatforms(raw: unknown): PlatformConfig[] {
         name: p.name,
         commissionPct: p.commissionPct,
         markupPct: typeof p.markupPct === "number" ? p.markupPct : 0,
+        isActive: p.isActive !== false,
       }));
   } catch {
     return fallback;
+  }
+}
+
+function parsePlatformPrices(raw: unknown): Record<string, number> {
+  if (typeof raw !== "string" || !raw.trim()) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const out: Record<string, number> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      const n = Number(v);
+      if (Number.isFinite(n) && n > 0) {
+        out[k] = Math.round(n);
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function parseBundleItems(raw: unknown): MenuBundleItem[] {
+  if (typeof raw !== "string" || !raw.trim()) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (x): x is MenuBundleItem =>
+          x &&
+          Number.isInteger(Number(x.menuId)) &&
+          Number(x.menuId) > 0 &&
+          Number.isInteger(Number(x.quantity)) &&
+          Number(x.quantity) > 0
+      )
+      .map((x) => ({
+        menuId: Number(x.menuId),
+        quantity: Number(x.quantity),
+      }));
+  } catch {
+    return [];
   }
 }
 
@@ -118,6 +161,9 @@ function mapMenuRow(row: Record<string, unknown>): Menu {
     dailyOpeningStock: Number(row.daily_opening_stock || 0),
     dailyOpeningDate: row.daily_opening_date ? String(row.daily_opening_date) : "",
     isActive: Boolean(row.is_active),
+    isArchived: Boolean(row.is_archived),
+    platformPrices: parsePlatformPrices(row.platform_prices),
+    bundleItems: parseBundleItems(row.bundle_items),
     sortOrder: Number(row.sort_order),
     imageUrl: row.image_url ? String(row.image_url) : "",
     createdAt: new Date(String(row.created_at)).toISOString(),
@@ -130,12 +176,13 @@ function mapUserRow(row: Record<string, unknown>): User {
     username: String(row.username),
     name: String(row.name),
     role: String(row.role) as UserRole,
+    isActive: row.is_active === undefined ? true : Boolean(row.is_active),
     createdAt: new Date(String(row.created_at)).toISOString(),
   };
 }
 
 export class PostgresDatabase implements DatabaseAdapter {
-  readonly adapterVersion = 14;
+  readonly adapterVersion = 15;
   private pool: Pool;
   private initPromise: Promise<void> | null = null;
 
@@ -257,7 +304,11 @@ export class PostgresDatabase implements DatabaseAdapter {
         ALTER TABLE menus ADD COLUMN IF NOT EXISTS image_url TEXT NOT NULL DEFAULT '';
         ALTER TABLE menus ADD COLUMN IF NOT EXISTS daily_opening_stock INTEGER NOT NULL DEFAULT 0;
         ALTER TABLE menus ADD COLUMN IF NOT EXISTS daily_opening_date TEXT NOT NULL DEFAULT '';
+        ALTER TABLE menus ADD COLUMN IF NOT EXISTS is_archived BOOLEAN NOT NULL DEFAULT FALSE;
+        ALTER TABLE menus ADD COLUMN IF NOT EXISTS platform_prices TEXT NOT NULL DEFAULT '{}';
+        ALTER TABLE menus ADD COLUMN IF NOT EXISTS bundle_items TEXT NOT NULL DEFAULT '[]';
         ALTER TABLE users ADD COLUMN IF NOT EXISTS password_changed_at TIMESTAMPTZ;
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE;
 
         CREATE TABLE IF NOT EXISTS shifts (
           id SERIAL PRIMARY KEY,
@@ -514,23 +565,35 @@ export class PostgresDatabase implements DatabaseAdapter {
         throw new AppError("Pengguna tidak ditemukan", 404);
       }
       const user = found.rows[0];
+      const currentIsActive = user.is_active === undefined ? true : Boolean(user.is_active);
+      const isDeactivating = input.isActive === false && currentIsActive;
 
-      if (input.role && input.role !== "admin" && user.role === "admin") {
+      if (isDeactivating && id === actorId) {
+        throw new AppError("Tidak dapat menonaktifkan akun sendiri", 400);
+      }
+
+      if (
+        (input.role && input.role !== "admin" && user.role === "admin") ||
+        (isDeactivating && user.role === "admin")
+      ) {
         const admins = await client.query(
-          "SELECT COUNT(*)::int AS count FROM users WHERE role = 'admin'"
+          "SELECT COUNT(*)::int AS count FROM users WHERE role = 'admin' AND is_active = TRUE"
         );
         if (Number(admins.rows[0].count) <= 1) {
           throw new AppError("Minimal harus ada 1 akun Admin aktif", 400);
         }
-        if (id === actorId) {
+        if (input.role && input.role !== "admin" && id === actorId) {
           throw new AppError("Tidak dapat menurunkan role akun sendiri", 400);
         }
       }
 
       const nextName = input.name?.trim() || String(user.name);
       const nextRole = input.role ?? String(user.role);
+      const nextIsActive =
+        input.isActive !== undefined ? Boolean(input.isActive) : currentIsActive;
       let nextHash = String(user.password_hash);
-      let credentialsChanged = nextRole !== String(user.role);
+      let credentialsChanged =
+        nextRole !== String(user.role) || (!nextIsActive && currentIsActive);
       if (input.password && input.password.length > 0) {
         if (input.password.length < 4) {
           throw new AppError("Password minimal 4 karakter", 400);
@@ -541,9 +604,9 @@ export class PostgresDatabase implements DatabaseAdapter {
 
       const updated = await client.query(
         credentialsChanged
-          ? `UPDATE users SET name = $1, role = $2, password_hash = $3, password_changed_at = NOW() WHERE id = $4 RETURNING *`
-          : `UPDATE users SET name = $1, role = $2, password_hash = $3 WHERE id = $4 RETURNING *`,
-        [nextName, nextRole, nextHash, id]
+          ? `UPDATE users SET name = $1, role = $2, password_hash = $3, is_active = $4, password_changed_at = NOW() WHERE id = $5 RETURNING *`
+          : `UPDATE users SET name = $1, role = $2, password_hash = $3, is_active = $4 WHERE id = $5 RETURNING *`,
+        [nextName, nextRole, nextHash, nextIsActive, id]
       );
       return mapUserRow(updated.rows[0]);
     });
@@ -642,12 +705,19 @@ export class PostgresDatabase implements DatabaseAdapter {
     await this.pool.query("DELETE FROM categories WHERE slug = $1", [slug]);
   }
 
-  async listMenus(includeInactive = false): Promise<Menu[]> {
+  async listMenus(
+    includeInactive = false,
+    includeArchived = false
+  ): Promise<Menu[]> {
     await this.ensureInitialized();
-    const sql = includeInactive
-      ? "SELECT * FROM menus ORDER BY sort_order ASC, id ASC"
-      : "SELECT * FROM menus WHERE is_active = TRUE ORDER BY sort_order ASC, id ASC";
-    const res = await this.pool.query(sql);
+    const conditions: string[] = [];
+    if (!includeArchived) conditions.push("is_archived = FALSE");
+    if (!includeInactive) conditions.push("is_active = TRUE");
+    const whereClause =
+      conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+    const res = await this.pool.query(
+      `SELECT * FROM menus ${whereClause} ORDER BY sort_order ASC, id ASC`
+    );
     return res.rows.map(mapMenuRow);
   }
 
@@ -661,7 +731,7 @@ export class PostgresDatabase implements DatabaseAdapter {
         throw new AppError("Nama menu maksimal 50 karakter", 400);
       }
       const dup = await client.query(
-        "SELECT id FROM menus WHERE LOWER(TRIM(name)) = LOWER($1) LIMIT 1",
+        "SELECT id FROM menus WHERE LOWER(TRIM(name)) = LOWER($1) AND is_archived = FALSE LIMIT 1",
         [name]
       );
       if (dup.rows.length > 0) {
@@ -673,23 +743,43 @@ export class PostgresDatabase implements DatabaseAdapter {
       if (input.price > 9_999_999) {
         throw new AppError("Harga maksimal Rp 9.999.999 (7 digit)", 400);
       }
-      const initialStock = input.trackStock
+      const bundleItems = input.bundleItems ?? [];
+      if (bundleItems.length > 0) {
+        const compIds = bundleItems.map((b) => b.menuId);
+        const compRes = await client.query(
+          "SELECT id, bundle_items FROM menus WHERE id = ANY($1::int[]) AND is_archived = FALSE",
+          [compIds]
+        );
+        if (compRes.rows.length !== compIds.length) {
+          throw new AppError("Salah satu menu komponen paket tidak ditemukan", 400);
+        }
+        for (const r of compRes.rows) {
+          if (parseBundleItems(r.bundle_items).length > 0) {
+            throw new AppError("Paket tidak boleh berisi paket lain", 400);
+          }
+        }
+      }
+      const isBundle = bundleItems.length > 0;
+      const trackStock = isBundle ? false : Boolean(input.trackStock);
+      const initialStock = trackStock
         ? Math.max(0, Math.floor(input.stock ?? 0))
         : 0;
       const countRes = await client.query("SELECT COUNT(*)::int AS count FROM menus");
       const sortOrder = input.sortOrder ?? Number(countRes.rows[0].count) + 1;
 
       const res = await client.query(
-        `INSERT INTO menus (name, category, price, track_stock, stock, sort_order, image_url)
-         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+        `INSERT INTO menus (name, category, price, track_stock, stock, sort_order, image_url, platform_prices, bundle_items)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
         [
           name,
           input.category,
           Math.round(input.price),
-          Boolean(input.trackStock),
+          trackStock,
           initialStock,
           sortOrder,
           input.imageUrl ?? "",
+          JSON.stringify(input.platformPrices ?? {}),
+          JSON.stringify(bundleItems),
         ]
       );
       const menu = mapMenuRow(res.rows[0]);
@@ -722,7 +812,7 @@ export class PostgresDatabase implements DatabaseAdapter {
       }
       if (input.name !== undefined) {
         const dup = await client.query(
-          "SELECT id FROM menus WHERE LOWER(TRIM(name)) = LOWER($1) AND id <> $2 LIMIT 1",
+          "SELECT id FROM menus WHERE LOWER(TRIM(name)) = LOWER($1) AND id <> $2 AND is_archived = FALSE LIMIT 1",
           [nextName, id]
         );
         if (dup.rows.length > 0) {
@@ -739,18 +829,67 @@ export class PostgresDatabase implements DatabaseAdapter {
         throw new AppError("Harga maksimal Rp 9.999.999 (7 digit)", 400);
       }
 
+      const nextBundleItems =
+        input.bundleItems !== undefined
+          ? input.bundleItems
+          : cur.bundleItems ?? [];
+      if (input.bundleItems !== undefined && nextBundleItems.length > 0) {
+        for (const bi of nextBundleItems) {
+          if (bi.menuId === id) {
+            throw new AppError("Paket tidak boleh berisi dirinya sendiri", 400);
+          }
+        }
+        const compIds = nextBundleItems.map((b) => b.menuId);
+        const compRes = await client.query(
+          "SELECT id, bundle_items FROM menus WHERE id = ANY($1::int[])",
+          [compIds]
+        );
+        if (compRes.rows.length !== compIds.length) {
+          throw new AppError("Salah satu menu komponen paket tidak ditemukan", 400);
+        }
+        for (const r of compRes.rows) {
+          if (parseBundleItems(r.bundle_items).length > 0) {
+            throw new AppError("Paket tidak boleh berisi paket lain", 400);
+          }
+        }
+      }
+
+      const nextIsArchived =
+        input.isArchived !== undefined
+          ? Boolean(input.isArchived)
+          : Boolean(cur.isArchived);
+      const nextIsActive = nextIsArchived
+        ? false
+        : input.isActive !== undefined
+        ? Boolean(input.isActive)
+        : cur.isActive;
+      const nextTrackStock =
+        nextBundleItems.length > 0
+          ? false
+          : input.trackStock !== undefined
+          ? Boolean(input.trackStock)
+          : cur.trackStock;
+      const nextPlatformPrices =
+        input.platformPrices !== undefined
+          ? input.platformPrices
+          : cur.platformPrices ?? {};
+
       const res = await client.query(
         `UPDATE menus
-         SET name = $1, category = $2, price = $3, track_stock = $4, is_active = $5, sort_order = $6, image_url = $7
-         WHERE id = $8 RETURNING *`,
+         SET name = $1, category = $2, price = $3, track_stock = $4, is_active = $5,
+             sort_order = $6, image_url = $7, is_archived = $8, platform_prices = $9, bundle_items = $10
+         WHERE id = $11 RETURNING *`,
         [
           nextName,
           input.category ?? cur.category,
           nextPrice,
-          input.trackStock ?? cur.trackStock,
-          input.isActive ?? cur.isActive,
+          nextTrackStock,
+          nextIsActive,
           input.sortOrder ?? cur.sortOrder,
           input.imageUrl !== undefined ? input.imageUrl : cur.imageUrl ?? "",
+          nextIsArchived,
+          JSON.stringify(nextPlatformPrices),
+          JSON.stringify(nextBundleItems),
           id,
         ]
       );
@@ -946,6 +1085,9 @@ export class PostgresDatabase implements DatabaseAdapter {
       if (!platform) {
         throw new AppError("Platform order tidak dikenal", 400);
       }
+      if (platform.isActive === false) {
+        throw new AppError("Platform ojol ini sedang dinonaktifkan", 400);
+      }
       channelName = platform.name;
       commissionPct = platform.commissionPct;
       markupPct = platform.markupPct ?? 0;
@@ -980,9 +1122,15 @@ export class PostgresDatabase implements DatabaseAdapter {
       }> = [];
       let totalAmount = 0;
 
+      // Track stock deductions across regular items & bundle components
+      const componentNeeds = new Map<
+        number,
+        { qty: number; viaBundles: Set<string> }
+      >();
+
       for (const menuId of menuIds) {
         const res = await client.query(
-          "SELECT * FROM menus WHERE id = $1 AND is_active = TRUE FOR UPDATE",
+          "SELECT * FROM menus WHERE id = $1 AND is_active = TRUE AND is_archived = FALSE FOR UPDATE",
           [menuId]
         );
         if (res.rows.length === 0) {
@@ -990,15 +1138,58 @@ export class PostgresDatabase implements DatabaseAdapter {
         }
         const menu = mapMenuRow(res.rows[0]);
         const { qty, notes: itemNotes } = merged.get(menuId)!;
-        if (menu.trackStock && menu.stock < qty) {
+        const unitPrice = getMenuChannelPrice(menu, channel, markupPct);
+        resolvedItems.push({ menu, qty, unitPrice, notes: itemNotes });
+        totalAmount += unitPrice * qty;
+
+        const bundleItems = menu.bundleItems ?? [];
+        if (bundleItems.length > 0) {
+          for (const bi of bundleItems) {
+            const entry = componentNeeds.get(bi.menuId) ?? {
+              qty: 0,
+              viaBundles: new Set<string>(),
+            };
+            entry.qty += bi.quantity * qty;
+            entry.viaBundles.add(menu.name);
+            componentNeeds.set(bi.menuId, entry);
+          }
+        } else if (menu.trackStock) {
+          const entry = componentNeeds.get(menu.id) ?? {
+            qty: 0,
+            viaBundles: new Set<string>(),
+          };
+          entry.qty += qty;
+          componentNeeds.set(menu.id, entry);
+        }
+      }
+
+      // Lock & validate all stock-tracked menus that need deduction
+      const stockMenusToDeduct: Array<{
+        menu: Menu;
+        qty: number;
+        viaBundles: Set<string>;
+      }> = [];
+      const sortedNeedIds = Array.from(componentNeeds.keys()).sort((a, b) => a - b);
+      for (const compId of sortedNeedIds) {
+        const need = componentNeeds.get(compId)!;
+        const compRes = await client.query(
+          "SELECT * FROM menus WHERE id = $1 FOR UPDATE",
+          [compId]
+        );
+        if (compRes.rows.length === 0) continue;
+        const compMenu = mapMenuRow(compRes.rows[0]);
+        if (!compMenu.trackStock) continue;
+        if (compMenu.stock < need.qty) {
           throw new AppError(
-            `Stok ${menu.name} tidak mencukupi (tersisa ${menu.stock})`,
+            `Stok ${compMenu.name} tidak mencukupi (butuh ${need.qty}, tersisa ${compMenu.stock})`,
             400
           );
         }
-        const unitPrice = computeChannelPrice(menu.price, markupPct);
-        resolvedItems.push({ menu, qty, unitPrice, notes: itemNotes });
-        totalAmount += unitPrice * qty;
+        stockMenusToDeduct.push({
+          menu: compMenu,
+          qty: need.qty,
+          viaBundles: need.viaBundles,
+        });
       }
 
       const amountPaid =
@@ -1079,19 +1270,30 @@ export class PostgresDatabase implements DatabaseAdapter {
           subtotal: Number(ir.subtotal),
           notes: ir.notes ? String(ir.notes) : undefined,
         });
+      }
 
-        if (menu.trackStock) {
-          const nextStock = menu.stock - qty;
-          await client.query("UPDATE menus SET stock = $1 WHERE id = $2", [
+      for (const { menu: stockMenu, qty: needed, viaBundles } of stockMenusToDeduct) {
+        const nextStock = stockMenu.stock - needed;
+        await client.query("UPDATE menus SET stock = $1 WHERE id = $2", [
+          nextStock,
+          stockMenu.id,
+        ]);
+        const bundleSuffix =
+          viaBundles.size > 0
+            ? ` (via ${Array.from(viaBundles).join(", ")})`
+            : "";
+        await client.query(
+          `INSERT INTO stock_logs (menu_id, menu_name, change_amount, stock_after, reason, note, created_by_name)
+           VALUES ($1, $2, $3, $4, 'sale', $5, $6)`,
+          [
+            stockMenu.id,
+            stockMenu.name,
+            -needed,
             nextStock,
-            menu.id,
-          ]);
-          await client.query(
-            `INSERT INTO stock_logs (menu_id, menu_name, change_amount, stock_after, reason, note, created_by_name)
-             VALUES ($1, $2, $3, $4, 'sale', $5, $6)`,
-            [menu.id, menu.name, -qty, nextStock, `Order ${orderNumber}`, actor.name]
-          );
-        }
+            `Order ${orderNumber}${bundleSuffix}`,
+            actor.name,
+          ]
+        );
       }
 
       return this.mapOrderRow(orderRow, items);
@@ -1233,6 +1435,7 @@ export class PostgresDatabase implements DatabaseAdapter {
       );
       const items: OrderItem[] = [];
 
+      const stockReturns = new Map<number, number>();
       for (const ir of itemsRes.rows) {
         const item: OrderItem = {
           id: Number(ir.id),
@@ -1247,22 +1450,47 @@ export class PostgresDatabase implements DatabaseAdapter {
         items.push(item);
 
         const menuRes = await client.query(
-          "SELECT * FROM menus WHERE id = $1 FOR UPDATE",
+          "SELECT id, track_stock, bundle_items FROM menus WHERE id = $1",
           [item.menuId]
         );
+        if (menuRes.rows.length > 0) {
+          const bundleItems = parseBundleItems(menuRes.rows[0].bundle_items);
+          if (bundleItems.length > 0) {
+            for (const bi of bundleItems) {
+              stockReturns.set(
+                bi.menuId,
+                (stockReturns.get(bi.menuId) ?? 0) + bi.quantity * item.quantity
+              );
+            }
+          } else if (Boolean(menuRes.rows[0].track_stock)) {
+            stockReturns.set(
+              item.menuId,
+              (stockReturns.get(item.menuId) ?? 0) + item.quantity
+            );
+          }
+        }
+      }
+
+      const sortedReturnIds = Array.from(stockReturns.keys()).sort((a, b) => a - b);
+      for (const retMenuId of sortedReturnIds) {
+        const addQty = stockReturns.get(retMenuId)!;
+        const menuRes = await client.query(
+          "SELECT * FROM menus WHERE id = $1 FOR UPDATE",
+          [retMenuId]
+        );
         if (menuRes.rows.length > 0 && Boolean(menuRes.rows[0].track_stock)) {
-          const nextStock = Number(menuRes.rows[0].stock) + item.quantity;
+          const nextStock = Number(menuRes.rows[0].stock) + addQty;
           await client.query("UPDATE menus SET stock = $1 WHERE id = $2", [
             nextStock,
-            item.menuId,
+            retMenuId,
           ]);
           await client.query(
             `INSERT INTO stock_logs (menu_id, menu_name, change_amount, stock_after, reason, note, created_by_name)
              VALUES ($1, $2, $3, $4, 'cancel', $5, $6)`,
             [
-              item.menuId,
+              retMenuId,
               String(menuRes.rows[0].name),
-              item.quantity,
+              addQty,
               nextStock,
               `Batal ${orderRow.order_number}: ${finalReason}`,
               actor.name,
@@ -1874,12 +2102,13 @@ export class PostgresDatabase implements DatabaseAdapter {
         "DELETE FROM users WHERE LOWER(username) NOT IN ('admin', 'kasir')"
       );
       await client.query(
-        `INSERT INTO users (username, name, role, password_hash)
-         VALUES ($1, $2, 'admin', $3), ($4, $5, 'kasir', $6)
+        `INSERT INTO users (username, name, role, password_hash, is_active)
+         VALUES ($1, $2, 'admin', $3, TRUE), ($4, $5, 'kasir', $6, TRUE)
          ON CONFLICT (username) DO UPDATE SET
            name = EXCLUDED.name,
            role = EXCLUDED.role,
            password_hash = EXCLUDED.password_hash,
+           is_active = TRUE,
            password_changed_at = NULL`,
         [
           "admin",

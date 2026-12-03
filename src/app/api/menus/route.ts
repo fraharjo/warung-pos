@@ -12,7 +12,9 @@ export async function GET(request: Request) {
     const { searchParams } = new URL(request.url);
     const includeInactive =
       searchParams.get("includeInactive") === "true" && user.role === "admin";
-    const menus = await getDb().listMenus(includeInactive);
+    const includeArchived =
+      searchParams.get("includeArchived") === "true" && user.role === "admin";
+    const menus = await getDb().listMenus(includeInactive, includeArchived);
     return NextResponse.json({ menus });
   } catch (err) {
     return handleApiError(err);

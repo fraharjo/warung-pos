@@ -30,8 +30,8 @@ import {
   formatTimeWIB,
 } from "@/lib/format";
 import {
-  computeChannelPrice,
   computeCommission,
+  getMenuChannelPrice,
   paymentLabel,
 } from "@/lib/channels";
 import { isShiftStale } from "@/lib/shifts";
@@ -212,7 +212,36 @@ export function PosClient({
   const [notes, setNotes] = useState("");
   const [showExtraFields, setShowExtraFields] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("cash");
-  const platforms = settings.platforms ?? [];
+  const platforms = useMemo(
+    () => (settings.platforms ?? []).filter((p) => p.isActive !== false),
+    [settings.platforms]
+  );
+  const menuById = useMemo(
+    () => new Map(menus.map((m) => [m.id, m])),
+    [menus]
+  );
+
+  function getEffectiveStock(menu: Menu): { tracked: boolean; stock: number } {
+    const bundleItems = menu.bundleItems ?? [];
+    if (bundleItems.length > 0) {
+      let minAvailable = Infinity;
+      let anyTracked = false;
+      for (const bi of bundleItems) {
+        const comp = menuById.get(bi.menuId);
+        if (comp && comp.trackStock) {
+          anyTracked = true;
+          minAvailable = Math.min(
+            minAvailable,
+            Math.floor(comp.stock / Math.max(1, bi.quantity))
+          );
+        }
+      }
+      return anyTracked
+        ? { tracked: true, stock: Math.max(0, minAvailable) }
+        : { tracked: false, stock: 0 };
+    }
+    return { tracked: menu.trackStock, stock: menu.stock };
+  }
   const [channel, setChannel] = useState<string>("direct");
   const [externalRef, setExternalRef] = useState("");
   const [cashInput, setCashInput] = useState("");
@@ -480,10 +509,11 @@ export function PosClient({
     () =>
       cartEntries.reduce(
         (sum, e) =>
-          sum + computeChannelPrice(e.menu.price, activeMarkupPct) * e.quantity,
+          sum +
+          getMenuChannelPrice(e.menu, channel, activeMarkupPct) * e.quantity,
         0
       ),
-    [cartEntries, activeMarkupPct]
+    [cartEntries, channel, activeMarkupPct]
   );
 
   const parsedCash = Number(cashInput.replace(/[^0-9]/g, "")) || 0;
@@ -497,15 +527,16 @@ export function PosClient({
 
   function addToCart(menu: Menu) {
     const currentQty = cart[menu.id] ?? 0;
-    if (menu.trackStock) {
-      if (menu.stock <= 0) {
+    const eff = getEffectiveStock(menu);
+    if (eff.tracked) {
+      if (eff.stock <= 0) {
         showToast("error", `Stok ${menu.name} sedang habis`);
         return;
       }
-      if (currentQty >= menu.stock) {
+      if (currentQty >= eff.stock) {
         showToast(
           "error",
-          `Maksimal stok ${menu.name} tersedia: ${menu.stock} potong`
+          `Maksimal stok ${menu.name} tersedia: ${eff.stock} porsi`
         );
         return;
       }
@@ -524,10 +555,11 @@ export function PosClient({
       });
       return;
     }
-    if (menu.trackStock && nextQty > menu.stock) {
+    const eff = getEffectiveStock(menu);
+    if (eff.tracked && nextQty > eff.stock) {
       showToast(
         "error",
-        `Stok ${menu.name} tersisa ${menu.stock} potong`
+        `Stok ${menu.name} tersisa ${eff.stock} porsi`
       );
       return;
     }
@@ -1172,17 +1204,19 @@ export function PosClient({
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                 {filteredMenus.map((menu) => {
                   const qtyInCart = cart[menu.id] ?? 0;
-                  const remaining = menu.trackStock
-                    ? Math.max(0, menu.stock - qtyInCart)
+                  const eff = getEffectiveStock(menu);
+                  const remaining = eff.tracked
+                    ? Math.max(0, eff.stock - qtyInCart)
                     : null;
-                  const outOfStock = menu.trackStock && menu.stock <= 0;
+                  const outOfStock = eff.tracked && eff.stock <= 0;
                   const lowStock =
                     remaining !== null && remaining > 0 && remaining <= 5;
-                  const atMaxStock = menu.trackStock && qtyInCart >= menu.stock;
+                  const atMaxStock = eff.tracked && qtyInCart >= eff.stock;
                   const tag = getMenuTag(menu, categoryMap);
                   const hasPhoto = Boolean(menu.imageUrl);
-                  const displayPrice = computeChannelPrice(
-                    menu.price,
+                  const displayPrice = getMenuChannelPrice(
+                    menu,
+                    channel,
                     activeMarkupPct
                   );
 
@@ -1559,8 +1593,9 @@ export function PosClient({
                 </div>
               ) : (
                 cartEntries.map(({ menu, quantity }) => {
-                  const unitPrice = computeChannelPrice(
-                    menu.price,
+                  const unitPrice = getMenuChannelPrice(
+                    menu,
+                    channel,
                     activeMarkupPct
                   );
                   const noteEntry = itemNotes[menu.id];
@@ -2107,7 +2142,7 @@ export function PosClient({
         cartEntries={cartEntries.map(({ menu, quantity }) => ({
           menu,
           quantity,
-          unitPrice: computeChannelPrice(menu.price, activeMarkupPct),
+          unitPrice: getMenuChannelPrice(menu, channel, activeMarkupPct),
         }))}
         qrisImage={settings.qrisImage ?? ""}
         submitting={submitting}

@@ -20,7 +20,20 @@ export async function PATCH(
     }
     const body = await parseJsonBody(request);
     const input = validateUpdateMenuInput(body);
-    const menu = await getDb().updateMenu(menuId, input);
+    const db = getDb();
+    if (isDemoMode() && (input.isArchived === true || input.isActive === false)) {
+      const activeMenus = await db.listMenus(false);
+      if (
+        activeMenus.length <= DEMO_LIMITS.minMenus &&
+        activeMenus.some((m) => m.id === menuId)
+      ) {
+        throw new AppError(
+          `Mode Demo: minimal harus tersisa ${DEMO_LIMITS.minMenus} menu aktif.`,
+          403
+        );
+      }
+    }
+    const menu = await db.updateMenu(menuId, input);
     return NextResponse.json({ menu });
   } catch (err) {
     return handleApiError(err);

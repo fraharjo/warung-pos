@@ -52,7 +52,7 @@ export interface DatabaseAdapter {
   deleteCategory(slug: string): Promise<void>;
 
   // Menus
-  listMenus(includeInactive?: boolean): Promise<Menu[]>;
+  listMenus(includeInactive?: boolean, includeArchived?: boolean): Promise<Menu[]>;
   createMenu(input: CreateMenuInput, actor: SessionUser): Promise<Menu>;
   updateMenu(id: number, input: UpdateMenuInput): Promise<Menu>;
   deleteMenu(id: number): Promise<void>;

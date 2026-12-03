@@ -43,11 +43,10 @@ import { computeShiftSummary } from "../shifts";
 import type { DatabaseAdapter, RateLimitResult } from "./interface";
 import {
   buildChannelBreakdown,
-  computeChannelPrice,
-  computeCommission,
   DEFAULT_PLATFORMS,
   DIRECT_CHANNEL,
   DIRECT_CHANNEL_NAME,
+  getMenuChannelPrice,
   resolvePlatform,
 } from "../channels";
 import {
@@ -107,6 +106,7 @@ function stripPassword(user: UserRecord): User {
     username: user.username,
     name: user.name,
     role: user.role,
+    isActive: user.isActive !== false,
     createdAt: user.createdAt,
   };
 }
@@ -119,6 +119,7 @@ function buildInitialData(): LocalStoreData {
       username: "admin",
       name: "Admin Utama",
       role: "admin",
+      isActive: true,
       passwordHash: hashPassword("admin123"),
       createdAt: now,
     },
@@ -127,6 +128,7 @@ function buildInitialData(): LocalStoreData {
       username: "kasir",
       name: "Kasir 1",
       role: "kasir",
+      isActive: true,
       passwordHash: hashPassword("kasir123"),
       createdAt: now,
     },
@@ -176,7 +178,7 @@ function buildInitialData(): LocalStoreData {
 }
 
 export class LocalJsonDatabase implements DatabaseAdapter {
-  readonly adapterVersion = 14;
+  readonly adapterVersion = 15;
   private writeQueue: Promise<unknown> = Promise.resolve();
   private rateLimits = new Map<string, { count: number; resetAt: number }>();
 
@@ -184,6 +186,14 @@ export class LocalJsonDatabase implements DatabaseAdapter {
     try {
       const raw = await fs.readFile(DATA_FILE, "utf8");
       const data = JSON.parse(raw) as LocalStoreData;
+      for (const u of data.users) {
+        if (u.isActive === undefined) u.isActive = true;
+      }
+      for (const m of data.menus) {
+        if (m.isArchived === undefined) m.isArchived = false;
+        if (!m.platformPrices) m.platformPrices = {};
+        if (!Array.isArray(m.bundleItems)) m.bundleItems = [];
+      }
       for (const o of data.orders) {
         o.channel = o.channel || DIRECT_CHANNEL;
         o.channelName =
@@ -278,6 +288,7 @@ export class LocalJsonDatabase implements DatabaseAdapter {
         username,
         name: input.name.trim(),
         role: input.role,
+        isActive: true,
         passwordHash: hashPassword(input.password),
         createdAt: new Date().toISOString(),
       };
@@ -295,12 +306,22 @@ export class LocalJsonDatabase implements DatabaseAdapter {
       const user = data.users.find((u) => u.id === id);
       if (!user) throw new AppError("Pengguna tidak ditemukan", 404);
 
-      if (input.role && input.role !== "admin" && user.role === "admin") {
-        const adminCount = data.users.filter((u) => u.role === "admin").length;
-        if (adminCount <= 1) {
+      const isDeactivating = input.isActive === false && user.isActive !== false;
+      if (isDeactivating && user.id === actorId) {
+        throw new AppError("Tidak dapat menonaktifkan akun sendiri", 400);
+      }
+
+      if (
+        (input.role && input.role !== "admin" && user.role === "admin") ||
+        (isDeactivating && user.role === "admin")
+      ) {
+        const activeAdmins = data.users.filter(
+          (u) => u.role === "admin" && u.isActive !== false
+        ).length;
+        if (activeAdmins <= 1) {
           throw new AppError("Minimal harus ada 1 akun Admin aktif", 400);
         }
-        if (user.id === actorId) {
+        if (input.role && input.role !== "admin" && user.id === actorId) {
           throw new AppError("Tidak dapat menurunkan role akun sendiri", 400);
         }
       }
@@ -312,6 +333,10 @@ export class LocalJsonDatabase implements DatabaseAdapter {
       if (input.role !== undefined && input.role !== user.role) {
         user.role = input.role;
         credentialsChanged = true;
+      }
+      if (input.isActive !== undefined && input.isActive !== (user.isActive !== false)) {
+        user.isActive = Boolean(input.isActive);
+        if (!user.isActive) credentialsChanged = true;
       }
       if (input.password !== undefined && input.password.length > 0) {
         if (input.password.length < 4) {
@@ -416,10 +441,17 @@ export class LocalJsonDatabase implements DatabaseAdapter {
     });
   }
 
-  async listMenus(includeInactive = false): Promise<Menu[]> {
+  async listMenus(
+    includeInactive = false,
+    includeArchived = false
+  ): Promise<Menu[]> {
     const data = await this.readData();
     return data.menus
-      .filter((m) => includeInactive || m.isActive)
+      .filter((m) => {
+        if (!includeArchived && m.isArchived) return false;
+        if (!includeInactive && !m.isActive) return false;
+        return true;
+      })
       .sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id);
   }
 
@@ -434,7 +466,7 @@ export class LocalJsonDatabase implements DatabaseAdapter {
       }
       if (
         data.menus.some(
-          (m) => m.name.trim().toLowerCase() === name.toLowerCase()
+          (m) => !m.isArchived && m.name.trim().toLowerCase() === name.toLowerCase()
         )
       ) {
         throw new AppError(`Menu "${name}" sudah ada`, 409);
@@ -445,16 +477,31 @@ export class LocalJsonDatabase implements DatabaseAdapter {
       if (input.price > 9_999_999) {
         throw new AppError("Harga maksimal Rp 9.999.999 (7 digit)", 400);
       }
-      const initialStock = input.trackStock ? Math.max(0, Math.floor(input.stock ?? 0)) : 0;
+      const bundleItems = input.bundleItems ?? [];
+      for (const bi of bundleItems) {
+        const comp = data.menus.find((m) => m.id === bi.menuId && !m.isArchived);
+        if (!comp) {
+          throw new AppError("Salah satu menu komponen paket tidak ditemukan", 400);
+        }
+        if ((comp.bundleItems ?? []).length > 0) {
+          throw new AppError("Paket tidak boleh berisi paket lain", 400);
+        }
+      }
+      const isBundle = bundleItems.length > 0;
+      const trackStock = isBundle ? false : Boolean(input.trackStock);
+      const initialStock = trackStock ? Math.max(0, Math.floor(input.stock ?? 0)) : 0;
       const now = new Date().toISOString();
       const menu: Menu = {
         id: ++data.counters.menus,
         name,
         category: input.category,
         price: Math.round(input.price),
-        trackStock: Boolean(input.trackStock),
+        trackStock,
         stock: initialStock,
         isActive: true,
+        isArchived: false,
+        platformPrices: input.platformPrices ?? {},
+        bundleItems,
         sortOrder: input.sortOrder ?? data.menus.length + 1,
         imageUrl: input.imageUrl ?? "",
         createdAt: now,
@@ -495,7 +542,9 @@ export class LocalJsonDatabase implements DatabaseAdapter {
         if (
           data.menus.some(
             (m) =>
-              m.id !== id && m.name.trim().toLowerCase() === trimmed.toLowerCase()
+              m.id !== id &&
+              !m.isArchived &&
+              m.name.trim().toLowerCase() === trimmed.toLowerCase()
           )
         ) {
           throw new AppError(`Menu "${trimmed}" sudah ada`, 409);
@@ -512,10 +561,41 @@ export class LocalJsonDatabase implements DatabaseAdapter {
         }
         menu.price = Math.round(input.price);
       }
-      if (input.trackStock !== undefined) menu.trackStock = Boolean(input.trackStock);
-      if (input.isActive !== undefined) menu.isActive = Boolean(input.isActive);
+      if (input.bundleItems !== undefined) {
+        for (const bi of input.bundleItems) {
+          if (bi.menuId === id) {
+            throw new AppError("Paket tidak boleh berisi dirinya sendiri", 400);
+          }
+          const comp = data.menus.find((m) => m.id === bi.menuId);
+          if (!comp) {
+            throw new AppError("Salah satu menu komponen paket tidak ditemukan", 400);
+          }
+          if ((comp.bundleItems ?? []).length > 0) {
+            throw new AppError("Paket tidak boleh berisi paket lain", 400);
+          }
+        }
+        menu.bundleItems = input.bundleItems;
+        if (input.bundleItems.length > 0) {
+          menu.trackStock = false;
+        }
+      }
+      if (input.trackStock !== undefined && (menu.bundleItems ?? []).length === 0) {
+        menu.trackStock = Boolean(input.trackStock);
+      }
+      if (input.isArchived !== undefined) {
+        menu.isArchived = Boolean(input.isArchived);
+        if (menu.isArchived) {
+          menu.isActive = false;
+        }
+      }
+      if (input.isActive !== undefined && !menu.isArchived) {
+        menu.isActive = Boolean(input.isActive);
+      }
       if (input.sortOrder !== undefined) menu.sortOrder = input.sortOrder;
       if (input.imageUrl !== undefined) menu.imageUrl = input.imageUrl;
+      if (input.platformPrices !== undefined) {
+        menu.platformPrices = input.platformPrices;
+      }
 
       return { ...menu };
     });
@@ -710,6 +790,9 @@ export class LocalJsonDatabase implements DatabaseAdapter {
         if (!platform) {
           throw new AppError("Platform order tidak dikenal", 400);
         }
+        if (platform.isActive === false) {
+          throw new AppError("Platform ojol ini sedang dinonaktifkan", 400);
+        }
         channelName = platform.name;
         commissionPct = platform.commissionPct;
         markupPct = platform.markupPct ?? 0;
@@ -729,20 +812,54 @@ export class LocalJsonDatabase implements DatabaseAdapter {
       }> = [];
       let totalAmount = 0;
 
+      // Accumulate stock deductions (including bundle component expansion)
+      const stockNeeds = new Map<number, { menu: Menu; qty: number; viaBundles: Set<string> }>();
+
       for (const [menuId, { qty, notes: itemNotes }] of merged.entries()) {
-        const menu = data.menus.find((m) => m.id === menuId && m.isActive);
+        const menu = data.menus.find(
+          (m) => m.id === menuId && m.isActive && !m.isArchived
+        );
         if (!menu) {
           throw new AppError("Salah satu menu tidak ditemukan atau nonaktif", 400);
         }
-        if (menu.trackStock && menu.stock < qty) {
+        const unitPrice = getMenuChannelPrice(menu, channel, markupPct);
+        resolvedItems.push({ menu, qty, unitPrice, notes: itemNotes });
+        totalAmount += unitPrice * qty;
+
+        const bundleItems = menu.bundleItems ?? [];
+        if (bundleItems.length > 0) {
+          for (const bi of bundleItems) {
+            const comp = data.menus.find((m) => m.id === bi.menuId);
+            if (comp && comp.trackStock) {
+              const need = bi.quantity * qty;
+              const entry = stockNeeds.get(comp.id) ?? {
+                menu: comp,
+                qty: 0,
+                viaBundles: new Set<string>(),
+              };
+              entry.qty += need;
+              entry.viaBundles.add(menu.name);
+              stockNeeds.set(comp.id, entry);
+            }
+          }
+        } else if (menu.trackStock) {
+          const entry = stockNeeds.get(menu.id) ?? {
+            menu,
+            qty: 0,
+            viaBundles: new Set<string>(),
+          };
+          entry.qty += qty;
+          stockNeeds.set(menu.id, entry);
+        }
+      }
+
+      for (const { menu: stockMenu, qty: needed } of stockNeeds.values()) {
+        if (stockMenu.stock < needed) {
           throw new AppError(
-            `Stok ${menu.name} tidak mencukupi (tersisa ${menu.stock})`,
+            `Stok ${stockMenu.name} tidak mencukupi (butuh ${needed}, tersisa ${stockMenu.stock})`,
             400
           );
         }
-        const unitPrice = computeChannelPrice(menu.price, markupPct);
-        resolvedItems.push({ menu, qty, unitPrice, notes: itemNotes });
-        totalAmount += unitPrice * qty;
       }
 
       const amountPaid =
@@ -777,22 +894,22 @@ export class LocalJsonDatabase implements DatabaseAdapter {
         })
       );
 
-      // Deduct stock & log
-      for (const { menu, qty } of resolvedItems) {
-        if (menu.trackStock) {
-          menu.stock -= qty;
-          data.stockLogs.push({
-            id: ++data.counters.stockLogs,
-            menuId: menu.id,
-            menuName: menu.name,
-            changeAmount: -qty,
-            stockAfter: menu.stock,
-            reason: "sale",
-            note: `Order ${orderNumber}`,
-            createdByName: actor.name,
-            createdAt: now,
-          });
-        }
+      // Deduct stock & log (including expanded bundle components)
+      for (const { menu: stockMenu, qty: needed, viaBundles } of stockNeeds.values()) {
+        stockMenu.stock -= needed;
+        const bundleSuffix =
+          viaBundles.size > 0 ? ` (via ${Array.from(viaBundles).join(", ")})` : "";
+        data.stockLogs.push({
+          id: ++data.counters.stockLogs,
+          menuId: stockMenu.id,
+          menuName: stockMenu.name,
+          changeAmount: -needed,
+          stockAfter: stockMenu.stock,
+          reason: "sale",
+          note: `Order ${orderNumber}${bundleSuffix}`,
+          createdByName: actor.name,
+          createdAt: now,
+        });
       }
 
       const order: Order = {
@@ -880,23 +997,40 @@ export class LocalJsonDatabase implements DatabaseAdapter {
       order.cancelledByName = actor.name;
       order.cancelledAt = now;
 
-      // Return stock for stock-tracked menus
+      // Return stock for stock-tracked menus (and bundle components)
+      const stockReturns = new Map<number, { menu: Menu; qty: number }>();
       for (const item of order.items) {
         const menu = data.menus.find((m) => m.id === item.menuId);
-        if (menu && menu.trackStock) {
-          menu.stock += item.quantity;
-          data.stockLogs.push({
-            id: ++data.counters.stockLogs,
-            menuId: menu.id,
-            menuName: menu.name,
-            changeAmount: item.quantity,
-            stockAfter: menu.stock,
-            reason: "cancel",
-            note: `Batal ${order.orderNumber}: ${order.cancelReason}`,
-            createdByName: actor.name,
-            createdAt: now,
-          });
+        if (!menu) continue;
+        const bundleItems = menu.bundleItems ?? [];
+        if (bundleItems.length > 0) {
+          for (const bi of bundleItems) {
+            const comp = data.menus.find((m) => m.id === bi.menuId);
+            if (comp && comp.trackStock) {
+              const entry = stockReturns.get(comp.id) ?? { menu: comp, qty: 0 };
+              entry.qty += bi.quantity * item.quantity;
+              stockReturns.set(comp.id, entry);
+            }
+          }
+        } else if (menu.trackStock) {
+          const entry = stockReturns.get(menu.id) ?? { menu, qty: 0 };
+          entry.qty += item.quantity;
+          stockReturns.set(menu.id, entry);
         }
+      }
+      for (const { menu, qty } of stockReturns.values()) {
+        menu.stock += qty;
+        data.stockLogs.push({
+          id: ++data.counters.stockLogs,
+          menuId: menu.id,
+          menuName: menu.name,
+          changeAmount: qty,
+          stockAfter: menu.stock,
+          reason: "cancel",
+          note: `Batal ${order.orderNumber}: ${order.cancelReason}`,
+          createdByName: actor.name,
+          createdAt: now,
+        });
       }
 
       return { ...order };
@@ -1102,6 +1236,7 @@ export class LocalJsonDatabase implements DatabaseAdapter {
         ? data.settings.platforms.map((p) => ({
             ...p,
             markupPct: typeof p.markupPct === "number" ? p.markupPct : 0,
+            isActive: p.isActive !== false,
           }))
         : DEFAULT_PLATFORMS.map((p) => ({ ...p })),
       blindShiftClose: Boolean(data.settings.blindShiftClose),
@@ -1383,6 +1518,7 @@ export class LocalJsonDatabase implements DatabaseAdapter {
           username: "admin",
           name: "Admin Utama",
           role: "admin",
+          isActive: true,
           passwordHash: hashPassword("admin123"),
           createdAt: now,
         },
@@ -1391,6 +1527,7 @@ export class LocalJsonDatabase implements DatabaseAdapter {
           username: "kasir",
           name: "Kasir 1",
           role: "kasir",
+          isActive: true,
           passwordHash: hashPassword("kasir123"),
           createdAt: now,
         },

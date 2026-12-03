@@ -9,18 +9,36 @@ export const DIRECT_CHANNEL = "direct";
 export const DIRECT_CHANNEL_NAME = "Langsung";
 
 export const DEFAULT_PLATFORMS: PlatformConfig[] = [
-  { slug: "gofood", name: "GoFood", commissionPct: 20, markupPct: 0 },
-  { slug: "grabfood", name: "GrabFood", commissionPct: 20, markupPct: 0 },
-  { slug: "shopeefood", name: "ShopeeFood", commissionPct: 20, markupPct: 0 },
+  { slug: "gofood", name: "GoFood", commissionPct: 20, markupPct: 0, isActive: true },
+  { slug: "grabfood", name: "GrabFood", commissionPct: 20, markupPct: 0, isActive: true },
+  { slug: "shopeefood", name: "ShopeeFood", commissionPct: 20, markupPct: 0, isActive: true },
 ];
 
 export function computeChannelPrice(
   basePrice: number,
-  markupPct: number
+  markupPct: number,
+  overridePrice?: number
 ): number {
+  if (
+    typeof overridePrice === "number" &&
+    Number.isFinite(overridePrice) &&
+    overridePrice > 0
+  ) {
+    return Math.round(overridePrice);
+  }
   if (!Number.isFinite(markupPct) || markupPct <= 0) return basePrice;
   const raw = basePrice * (1 + markupPct / 100);
   return Math.round(raw / 500) * 500;
+}
+
+export function getMenuChannelPrice(
+  menu: { price: number; platformPrices?: Record<string, number> },
+  channel: string,
+  markupPct: number
+): number {
+  if (!channel || channel === DIRECT_CHANNEL) return menu.price;
+  const override = menu.platformPrices?.[channel];
+  return computeChannelPrice(menu.price, markupPct, override);
 }
 
 export function paymentLabel(

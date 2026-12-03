@@ -241,7 +241,9 @@ export function AdminClient({
         )}
         {activeTab === "stock" && (
           <StockSection
-            initialStockMenus={initialMenus.filter((m) => m.trackStock)}
+            initialStockMenus={initialMenus.filter(
+              (m) => m.trackStock && !m.isArchived
+            )}
             initialLogs={initialStockLogs}
             onNotify={showToast}
           />
@@ -264,6 +266,7 @@ export function AdminClient({
           <MenusSection
             initialMenus={initialMenus}
             categories={categories}
+            platforms={settings.platforms}
             onCategoriesChange={setCategories}
             onNotify={showToast}
           />
