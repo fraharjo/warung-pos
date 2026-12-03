@@ -30,6 +30,7 @@ import type {
 import type { DatabaseAdapter, RateLimitResult } from "./interface";
 import {
   buildChannelBreakdown,
+  computeChannelPrice,
   DEFAULT_PLATFORMS,
   DIRECT_CHANNEL,
   DIRECT_CHANNEL_NAME,
@@ -80,6 +81,7 @@ function parsePlatforms(raw: unknown): PlatformConfig[] {
         slug: p.slug,
         name: p.name,
         commissionPct: p.commissionPct,
+        markupPct: typeof p.markupPct === "number" ? p.markupPct : 0,
       }));
   } catch {
     return fallback;
@@ -791,6 +793,7 @@ export class PostgresDatabase implements DatabaseAdapter {
     const channel = (input.channel || DIRECT_CHANNEL).trim();
     let channelName = DIRECT_CHANNEL_NAME;
     let commissionPct = 0;
+    let markupPct = 0;
     let paymentMethod = input.paymentMethod;
     if (channel !== DIRECT_CHANNEL) {
       const currentSettings = await this.getSettings();
@@ -800,6 +803,7 @@ export class PostgresDatabase implements DatabaseAdapter {
       }
       channelName = platform.name;
       commissionPct = platform.commissionPct;
+      markupPct = platform.markupPct ?? 0;
       paymentMethod = "platform";
     } else if (paymentMethod === "platform") {
       throw new AppError("Pilih platform untuk order ojol", 400);
@@ -809,7 +813,7 @@ export class PostgresDatabase implements DatabaseAdapter {
 
     return this.withTx(async (client) => {
       const menuIds = Array.from(merged.keys()).sort((a, b) => a - b);
-      const resolvedItems: Array<{ menu: Menu; qty: number }> = [];
+      const resolvedItems: Array<{ menu: Menu; qty: number; unitPrice: number }> = [];
       let totalAmount = 0;
 
       for (const menuId of menuIds) {
@@ -828,8 +832,9 @@ export class PostgresDatabase implements DatabaseAdapter {
             400
           );
         }
-        resolvedItems.push({ menu, qty });
-        totalAmount += menu.price * qty;
+        const unitPrice = computeChannelPrice(menu.price, markupPct);
+        resolvedItems.push({ menu, qty, unitPrice });
+        totalAmount += unitPrice * qty;
       }
 
       const amountPaid =
@@ -890,12 +895,12 @@ export class PostgresDatabase implements DatabaseAdapter {
       const orderId = Number(orderRow.id);
       const items: OrderItem[] = [];
 
-      for (const { menu, qty } of resolvedItems) {
-        const subtotal = menu.price * qty;
+      for (const { menu, qty, unitPrice } of resolvedItems) {
+        const subtotal = unitPrice * qty;
         const itemRes = await client.query(
           `INSERT INTO order_items (order_id, menu_id, menu_name, category, price, quantity, subtotal)
            VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
-          [orderId, menu.id, menu.name, menu.category, menu.price, qty, subtotal]
+          [orderId, menu.id, menu.name, menu.category, unitPrice, qty, subtotal]
         );
         const ir = itemRes.rows[0];
         items.push({

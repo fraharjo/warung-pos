@@ -14,6 +14,7 @@ export interface PlatformConfig {
   slug: string;
   name: string;
   commissionPct: number;
+  markupPct: number;
 }
 
 export type OrderStatus = "completed" | "cancelled";

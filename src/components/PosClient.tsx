@@ -30,7 +30,11 @@ import {
   formatRupiah,
   formatTimeWIB,
 } from "@/lib/format";
-import { computeCommission, paymentLabel } from "@/lib/channels";
+import {
+  computeChannelPrice,
+  computeCommission,
+  paymentLabel,
+} from "@/lib/channels";
 import type {
   CategoryItem,
   Menu,
@@ -420,17 +424,24 @@ export function PosClient({
     [cartEntries]
   );
 
-  const totalAmount = useMemo(
-    () => cartEntries.reduce((sum, e) => sum + e.menu.price * e.quantity, 0),
-    [cartEntries]
-  );
-
-  const parsedCash = Number(cashInput.replace(/[^0-9]/g, "")) || 0;
   const activePlatform =
     channel !== "direct"
       ? platforms.find((p) => p.slug === channel) ?? null
       : null;
   const isPlatformOrder = activePlatform !== null;
+  const activeMarkupPct = activePlatform?.markupPct ?? 0;
+
+  const totalAmount = useMemo(
+    () =>
+      cartEntries.reduce(
+        (sum, e) =>
+          sum + computeChannelPrice(e.menu.price, activeMarkupPct) * e.quantity,
+        0
+      ),
+    [cartEntries, activeMarkupPct]
+  );
+
+  const parsedCash = Number(cashInput.replace(/[^0-9]/g, "")) || 0;
   const effectivePaid =
     isPlatformOrder || paymentMethod === "qris" ? totalAmount : parsedCash;
   const changeAmount = effectivePaid - totalAmount;
@@ -568,7 +579,9 @@ export function PosClient({
 
   function composeOrderNotes(): string {
     const parts: string[] = [];
-    parts.push(diningMode === "takeaway" ? "Bungkus" : "Makan Sini");
+    parts.push(
+      isPlatformOrder || diningMode === "takeaway" ? "Bungkus" : "Makan Sini"
+    );
     if (selectedChips.length > 0) {
       parts.push(selectedChips.join(", "));
     }
@@ -1125,38 +1138,49 @@ export function PosClient({
               )}
             </div>
 
-            {/* 1-Tap Dining Mode Toggle (Makan Sini / Bungkus) */}
+            {/* 1-Tap Dining Mode Toggle (Makan Sini / Bungkus) — locked to Bungkus for Ojol */}
             <div className="px-5 py-2.5 border-b border-slate-200 bg-slate-50 shrink-0">
-              <div
-                className="grid grid-cols-2 gap-1.5"
-                role="group"
-                aria-label="Jenis pesanan"
-              >
-                <button
-                  type="button"
-                  aria-pressed={diningMode === "dine_in"}
-                  onClick={() => setDiningMode("dine_in")}
-                  className={`min-h-[38px] py-1.5 px-3 rounded-lg text-xs font-bold transition cursor-pointer ${
-                    diningMode === "dine_in"
-                      ? "bg-slate-900 text-white"
-                      : "bg-white border border-slate-200 text-slate-700 hover:border-slate-400"
-                  }`}
+              {isPlatformOrder && activePlatform ? (
+                <div className="min-h-[38px] px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-950 text-xs font-bold flex items-center justify-between gap-2">
+                  <span>Bungkus · {activePlatform.name}</span>
+                  {activeMarkupPct > 0 && (
+                    <span className="font-mono text-[11px] font-semibold text-amber-800">
+                      Markup +{activeMarkupPct}%
+                    </span>
+                  )}
+                </div>
+              ) : (
+                <div
+                  className="grid grid-cols-2 gap-1.5"
+                  role="group"
+                  aria-label="Jenis pesanan"
                 >
-                  Makan Sini
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={diningMode === "takeaway"}
-                  onClick={() => setDiningMode("takeaway")}
-                  className={`min-h-[38px] py-1.5 px-3 rounded-lg text-xs font-bold transition cursor-pointer ${
-                    diningMode === "takeaway"
-                      ? "bg-slate-900 text-white"
-                      : "bg-white border border-slate-200 text-slate-700 hover:border-slate-400"
-                  }`}
-                >
-                  Bungkus
-                </button>
-              </div>
+                  <button
+                    type="button"
+                    aria-pressed={diningMode === "dine_in"}
+                    onClick={() => setDiningMode("dine_in")}
+                    className={`min-h-[38px] py-1.5 px-3 rounded-lg text-xs font-bold transition cursor-pointer ${
+                      diningMode === "dine_in"
+                        ? "bg-slate-900 text-white"
+                        : "bg-white border border-slate-200 text-slate-700 hover:border-slate-400"
+                    }`}
+                  >
+                    Makan Sini
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={diningMode === "takeaway"}
+                    onClick={() => setDiningMode("takeaway")}
+                    className={`min-h-[38px] py-1.5 px-3 rounded-lg text-xs font-bold transition cursor-pointer ${
+                      diningMode === "takeaway"
+                        ? "bg-slate-900 text-white"
+                        : "bg-white border border-slate-200 text-slate-700 hover:border-slate-400"
+                    }`}
+                  >
+                    Bungkus
+                  </button>
+                </div>
+              )}
             </div>
 
             {/* Scrollable Line Items */}
@@ -1175,7 +1199,12 @@ export function PosClient({
                   </p>
                 </div>
               ) : (
-                cartEntries.map(({ menu, quantity }) => (
+                cartEntries.map(({ menu, quantity }) => {
+                  const unitPrice = computeChannelPrice(
+                    menu.price,
+                    activeMarkupPct
+                  );
+                  return (
                   <div
                     key={menu.id}
                     className="py-3 flex items-center justify-between gap-2.5"
@@ -1185,9 +1214,9 @@ export function PosClient({
                         {menu.name}
                       </div>
                       <div className="text-xs text-slate-600 font-mono tabular-nums mt-0.5">
-                        {formatRupiah(menu.price)} × {quantity} ={" "}
+                        {formatRupiah(unitPrice)} × {quantity} ={" "}
                         <span className="font-bold text-slate-900">
-                          {formatRupiah(menu.price * quantity)}
+                          {formatRupiah(unitPrice * quantity)}
                         </span>
                       </div>
                     </div>
@@ -1223,7 +1252,8 @@ export function PosClient({
                       </button>
                     </div>
                   </div>
-                ))
+                  );
+                })
               )}
             </div>
 
@@ -1473,6 +1503,16 @@ export function PosClient({
                         {formatRupiah(totalAmount)}
                       </span>
                     </div>
+                    {activePlatform.markupPct > 0 && (
+                      <div className="flex items-center justify-between text-amber-900/80">
+                        <span>
+                          Harga ojol (+{activePlatform.markupPct}%, bulatkan Rp 500)
+                        </span>
+                        <span className="font-mono font-semibold tabular-nums">
+                          Aktif
+                        </span>
+                      </div>
+                    )}
                     {activePlatform.commissionPct > 0 && (
                       <div className="flex items-center justify-between text-amber-900/80">
                         <span>

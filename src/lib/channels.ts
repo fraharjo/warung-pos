@@ -9,10 +9,19 @@ export const DIRECT_CHANNEL = "direct";
 export const DIRECT_CHANNEL_NAME = "Langsung";
 
 export const DEFAULT_PLATFORMS: PlatformConfig[] = [
-  { slug: "gofood", name: "GoFood", commissionPct: 20 },
-  { slug: "grabfood", name: "GrabFood", commissionPct: 20 },
-  { slug: "shopeefood", name: "ShopeeFood", commissionPct: 20 },
+  { slug: "gofood", name: "GoFood", commissionPct: 20, markupPct: 0 },
+  { slug: "grabfood", name: "GrabFood", commissionPct: 20, markupPct: 0 },
+  { slug: "shopeefood", name: "ShopeeFood", commissionPct: 20, markupPct: 0 },
 ];
+
+export function computeChannelPrice(
+  basePrice: number,
+  markupPct: number
+): number {
+  if (!Number.isFinite(markupPct) || markupPct <= 0) return basePrice;
+  const raw = basePrice * (1 + markupPct / 100);
+  return Math.round(raw / 500) * 500;
+}
 
 export function paymentLabel(
   order: Pick<Order, "paymentMethod" | "channelName">

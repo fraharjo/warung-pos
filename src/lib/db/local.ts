@@ -26,6 +26,7 @@ import type {
 import type { DatabaseAdapter, RateLimitResult } from "./interface";
 import {
   buildChannelBreakdown,
+  computeChannelPrice,
   computeCommission,
   DEFAULT_PLATFORMS,
   DIRECT_CHANNEL,
@@ -570,27 +571,10 @@ export class LocalJsonDatabase implements DatabaseAdapter {
         merged.set(item.menuId, (merged.get(item.menuId) ?? 0) + qty);
       }
 
-      const resolvedItems: Array<{ menu: Menu; qty: number }> = [];
-      let totalAmount = 0;
-
-      for (const [menuId, qty] of merged.entries()) {
-        const menu = data.menus.find((m) => m.id === menuId && m.isActive);
-        if (!menu) {
-          throw new AppError("Salah satu menu tidak ditemukan atau nonaktif", 400);
-        }
-        if (menu.trackStock && menu.stock < qty) {
-          throw new AppError(
-            `Stok ${menu.name} tidak mencukupi (tersisa ${menu.stock})`,
-            400
-          );
-        }
-        resolvedItems.push({ menu, qty });
-        totalAmount += menu.price * qty;
-      }
-
       const channel = (input.channel || DIRECT_CHANNEL).trim();
       let channelName = DIRECT_CHANNEL_NAME;
       let commissionPct = 0;
+      let markupPct = 0;
       let paymentMethod = input.paymentMethod;
       if (channel !== DIRECT_CHANNEL) {
         const platform = resolvePlatform(
@@ -606,9 +590,29 @@ export class LocalJsonDatabase implements DatabaseAdapter {
         }
         channelName = platform.name;
         commissionPct = platform.commissionPct;
+        markupPct = platform.markupPct ?? 0;
         paymentMethod = "platform";
       } else if (paymentMethod === "platform") {
         throw new AppError("Pilih platform untuk order ojol", 400);
+      }
+
+      const resolvedItems: Array<{ menu: Menu; qty: number; unitPrice: number }> = [];
+      let totalAmount = 0;
+
+      for (const [menuId, qty] of merged.entries()) {
+        const menu = data.menus.find((m) => m.id === menuId && m.isActive);
+        if (!menu) {
+          throw new AppError("Salah satu menu tidak ditemukan atau nonaktif", 400);
+        }
+        if (menu.trackStock && menu.stock < qty) {
+          throw new AppError(
+            `Stok ${menu.name} tidak mencukupi (tersisa ${menu.stock})`,
+            400
+          );
+        }
+        const unitPrice = computeChannelPrice(menu.price, markupPct);
+        resolvedItems.push({ menu, qty, unitPrice });
+        totalAmount += unitPrice * qty;
       }
 
       const amountPaid =
@@ -629,15 +633,15 @@ export class LocalJsonDatabase implements DatabaseAdapter {
       const orderNumber = `ORD-${compactDate}-${String(todayCount + 1).padStart(3, "0")}`;
 
       const orderId = ++data.counters.orders;
-      const orderItems: OrderItem[] = resolvedItems.map(({ menu, qty }) => ({
+      const orderItems: OrderItem[] = resolvedItems.map(({ menu, qty, unitPrice }) => ({
         id: ++data.counters.orderItems,
         orderId,
         menuId: menu.id,
         menuName: menu.name,
         category: menu.category,
-        price: menu.price,
+        price: unitPrice,
         quantity: qty,
-        subtotal: menu.price * qty,
+        subtotal: unitPrice * qty,
       }));
 
       // Deduct stock & log
@@ -893,7 +897,10 @@ export class LocalJsonDatabase implements DatabaseAdapter {
         ? data.settings.quickNotes
         : [...DEFAULT_QUICK_NOTES],
       platforms: Array.isArray(data.settings.platforms)
-        ? data.settings.platforms
+        ? data.settings.platforms.map((p) => ({
+            ...p,
+            markupPct: typeof p.markupPct === "number" ? p.markupPct : 0,
+          }))
         : DEFAULT_PLATFORMS.map((p) => ({ ...p })),
     };
   }

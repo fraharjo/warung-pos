@@ -761,17 +761,25 @@ export function UsersSettingsSection({
               Platform Ojol (GoFood, GrabFood, ShopeeFood)
             </h3>
             <p className="text-xs text-slate-600 mt-0.5">
-              Atur nama platform dan komisi (%) agar laporan menampilkan omzet
-              kotor dan pendapatan bersih. Maksimal 8 platform.
+              <strong>Markup %</strong> menaikkan harga jual ojol otomatis
+              (dibulatkan ke Rp 500, misal +25% untuk menutup komisi 20%).{" "}
+              <strong>Komisi %</strong> adalah potongan platform pada laporan.
             </p>
           </div>
 
           <div className="space-y-2">
-            {platformDraft.length === 0 && (
+            {platformDraft.length === 0 ? (
               <p className="text-xs text-slate-500 italic">
                 Belum ada platform. Pilihan Sumber Order di kasir akan
                 disembunyikan.
               </p>
+            ) : (
+              <div className="flex items-center gap-2 text-[11px] font-semibold text-slate-500 px-0.5">
+                <span className="flex-1 min-w-0">Nama Platform</span>
+                <span className="w-24 shrink-0">Markup</span>
+                <span className="w-24 shrink-0">Komisi</span>
+                <span className="w-10 shrink-0" aria-hidden="true" />
+              </div>
             )}
             {platformDraft.map((p, idx) => (
               <div key={p.slug || idx} className="flex items-center gap-2">
@@ -789,6 +797,32 @@ export function UsersSettingsSection({
                   }
                   className="flex-1 min-w-0 min-h-[40px] rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
                 />
+                <div className="relative w-24 shrink-0">
+                  <input
+                    type="number"
+                    aria-label={`Markup ${p.name || "platform"} (persen)`}
+                    min={0}
+                    max={200}
+                    step={1}
+                    value={p.markupPct ?? 0}
+                    onChange={(e) =>
+                      setPlatformDraft((prev) =>
+                        prev.map((item, i) =>
+                          i === idx
+                            ? { ...item, markupPct: Number(e.target.value) }
+                            : item
+                        )
+                      )
+                    }
+                    className="w-full min-h-[40px] rounded-lg border border-slate-300 pl-3 pr-7 py-2 text-sm font-mono text-slate-900 tabular-nums"
+                  />
+                  <span
+                    aria-hidden="true"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-500"
+                  >
+                    %
+                  </span>
+                </div>
                 <div className="relative w-24 shrink-0">
                   <input
                     type="number"
@@ -836,7 +870,7 @@ export function UsersSettingsSection({
               onClick={() =>
                 setPlatformDraft((prev) => [
                   ...prev,
-                  { slug: "", name: "", commissionPct: 20 },
+                  { slug: "", name: "", commissionPct: 20, markupPct: 0 },
                 ])
               }
               className="min-h-[38px] px-3.5 py-1.5 rounded-lg border border-dashed border-slate-300 text-xs font-semibold text-slate-700 hover:border-slate-500 hover:text-slate-900 disabled:text-slate-400 disabled:cursor-not-allowed cursor-pointer"

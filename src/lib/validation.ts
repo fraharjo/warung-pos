@@ -229,6 +229,12 @@ export function validatePlatforms(raw: unknown): PlatformConfig[] {
       throw new AppError("Komisi harus antara 0 sampai 100 persen", 400);
     }
 
+    const markupPct =
+      item.markupPct === undefined ? 0 : Number(item.markupPct);
+    if (!Number.isFinite(markupPct) || markupPct < 0 || markupPct > 200) {
+      throw new AppError("Markup harga harus antara 0 sampai 200 persen", 400);
+    }
+
     let slug =
       typeof item.slug === "string" && /^[a-z0-9-]{1,30}$/.test(item.slug)
         ? item.slug
@@ -246,6 +252,7 @@ export function validatePlatforms(raw: unknown): PlatformConfig[] {
       slug,
       name,
       commissionPct: Math.round(commissionPct * 100) / 100,
+      markupPct: Math.round(markupPct * 100) / 100,
     });
   }
   return result;
