@@ -16,6 +16,7 @@ import {
   Receipt,
   UserX,
   UserCheck,
+  Trash2,
 } from "lucide-react";
 import { resizeImageFileToDataUrl } from "@/lib/image-client";
 import type {
@@ -888,7 +889,7 @@ export function UsersSettingsSection({
                 <span className="flex-1 min-w-0">Nama Platform</span>
                 <span className="w-24 shrink-0">Markup</span>
                 <span className="w-24 shrink-0">Komisi</span>
-                <span className="w-28 shrink-0 text-right">Status</span>
+                <span className="w-36 shrink-0 text-right">Status &amp; Aksi</span>
               </div>
             )}
 
@@ -1026,22 +1027,8 @@ export function UsersSettingsSection({
                       </span>
                     </div>
 
-                    <div className="w-28 shrink-0 flex items-center justify-end gap-1.5">
-                      {p.isNew ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setPlatformDraft((prev) =>
-                              prev.filter((_, i) => i !== idx)
-                            );
-                            setPlatformErrors({});
-                          }}
-                          aria-label="Batalkan baris platform baru"
-                          className="min-h-[38px] px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-red-50 hover:text-red-700 text-xs font-semibold cursor-pointer"
-                        >
-                          Batal
-                        </button>
-                      ) : (
+                    <div className="w-36 shrink-0 flex items-center justify-end gap-2">
+                      {!p.isNew && (
                         <button
                           type="button"
                           role="switch"
@@ -1056,7 +1043,7 @@ export function UsersSettingsSection({
                               )
                             )
                           }
-                          className="inline-flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer whitespace-nowrap"
+                          className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 cursor-pointer whitespace-nowrap"
                         >
                           <span
                             className={`w-9 h-5 rounded-full p-0.5 transition flex items-center ${
@@ -1071,6 +1058,20 @@ export function UsersSettingsSection({
                           <span>{p.isActive ? "Aktif" : "Nonaktif"}</span>
                         </button>
                       )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPlatformDraft((prev) =>
+                            prev.filter((_, i) => i !== idx)
+                          );
+                          setPlatformErrors({});
+                        }}
+                        aria-label={`Hapus platform ${p.name || idx + 1}`}
+                        title="Hapus platform"
+                        className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg border border-slate-300 bg-white text-red-700 hover:bg-red-50 hover:border-red-300 cursor-pointer shrink-0"
+                      >
+                        <Trash2 className="w-4 h-4" aria-hidden="true" />
+                      </button>
                     </div>
                   </div>
                   {rowErrMessages.length > 0 && (

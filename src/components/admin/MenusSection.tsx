@@ -6,6 +6,7 @@ import {
   Pencil,
   Archive,
   RotateCcw,
+  Trash2,
   X,
   Tag,
   Search,
@@ -102,9 +103,11 @@ export function MenusSection({
   const [formErrors, setFormErrors] = useState<MenuFormErrors>({});
   const [saving, setSaving] = useState(false);
 
-  // Archive confirmation state
+  // Archive & Delete confirmation state
   const [archiveTarget, setArchiveTarget] = useState<Menu | null>(null);
   const [archiving, setArchiving] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<Menu | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   // Filter & Sort state
   const [filterCategory, setFilterCategory] = useState<string>("all");
@@ -667,6 +670,28 @@ export function MenusSection({
     }
   }
 
+  async function confirmDeleteMenu() {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      const res = await fetch(`/api/menus/${deleteTarget.id}`, {
+        method: "DELETE",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        onNotify("error", data.error || "Gagal menghapus menu");
+        return;
+      }
+      onNotify("success", `Menu "${deleteTarget.name}" dihapus permanen`);
+      setDeleteTarget(null);
+      await reloadMenus();
+    } catch {
+      onNotify("error", "Koneksi gagal saat menghapus menu");
+    } finally {
+      setDeleting(false);
+    }
+  }
+
   const parsedFormPriceNum = Number(formPrice) || 0;
 
   return (
@@ -1018,14 +1043,24 @@ export function MenusSection({
 
                       <div className="flex items-center gap-1.5 shrink-0">
                         {menu.isArchived ? (
-                          <button
-                            type="button"
-                            onClick={() => restoreMenu(menu)}
-                            className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-semibold cursor-pointer whitespace-nowrap"
-                          >
-                            <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                            <span>Pulihkan</span>
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => restoreMenu(menu)}
+                              className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                            >
+                              <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>Pulihkan</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDeleteTarget(menu)}
+                              aria-label={`Hapus permanen menu ${menu.name}`}
+                              className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg border border-slate-300 bg-white text-red-700 hover:bg-red-50 hover:border-red-300 cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" aria-hidden="true" />
+                            </button>
+                          </>
                         ) : (
                           <>
                             {canReorder && (
@@ -1078,6 +1113,14 @@ export function MenusSection({
                               className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-amber-50 hover:text-amber-800 hover:border-amber-300 cursor-pointer"
                             >
                               <Archive className="w-4 h-4" aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDeleteTarget(menu)}
+                              aria-label={`Hapus permanen menu ${menu.name}`}
+                              className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg border border-slate-300 bg-white text-red-700 hover:bg-red-50 hover:border-red-300 cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" aria-hidden="true" />
                             </button>
                           </>
                         )}
@@ -1287,14 +1330,25 @@ export function MenusSection({
                         <td className="px-5 py-3.5 text-right">
                           <div className="inline-flex items-center gap-1.5">
                             {menu.isArchived ? (
-                              <button
-                                type="button"
-                                onClick={() => restoreMenu(menu)}
-                                className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-semibold cursor-pointer whitespace-nowrap"
-                              >
-                                <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                                <span>Pulihkan</span>
-                              </button>
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => restoreMenu(menu)}
+                                  className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                                >
+                                  <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                                  <span>Pulihkan</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setDeleteTarget(menu)}
+                                  aria-label={`Hapus permanen menu ${menu.name}`}
+                                  title="Hapus permanen"
+                                  className="w-9 h-9 rounded-lg border border-slate-300 bg-white text-red-700 hover:bg-red-50 hover:border-red-300 flex items-center justify-center cursor-pointer"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              </>
                             ) : (
                               <>
                                 <button
@@ -1314,6 +1368,15 @@ export function MenusSection({
                                   className="w-9 h-9 rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-amber-50 hover:text-amber-800 hover:border-amber-300 flex items-center justify-center cursor-pointer"
                                 >
                                   <Archive className="w-4 h-4" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setDeleteTarget(menu)}
+                                  aria-label={`Hapus permanen menu ${menu.name}`}
+                                  title="Hapus permanen"
+                                  className="w-9 h-9 rounded-lg border border-slate-300 bg-white text-red-700 hover:bg-red-50 hover:border-red-300 flex items-center justify-center cursor-pointer"
+                                >
+                                  <Trash2 className="w-4 h-4" />
                                 </button>
                               </>
                             )}
@@ -1742,6 +1805,18 @@ export function MenusSection({
         loading={archiving}
         onClose={() => setArchiveTarget(null)}
         onConfirm={confirmArchiveMenu}
+      />
+
+      {/* Permanent Delete Menu Confirmation Modal */}
+      <ConfirmModal
+        open={deleteTarget !== null}
+        title={deleteTarget ? `Hapus permanen "${deleteTarget.name}"?` : ""}
+        description="Menu akan dihapus dari daftar secara permanen dan tidak dapat dipulihkan. Jika menu sudah pernah terjual dan hanya ingin disembunyikan, disarankan pakai Arsipkan."
+        confirmLabel="Ya, Hapus Permanen"
+        tone="danger"
+        loading={deleting}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={confirmDeleteMenu}
       />
 
       {/* Delete Category Confirmation Modal */}
