@@ -66,7 +66,8 @@ export function CloseShiftModal({
 
   const showExpected = !blindMode || blindRevealed;
   const needsNote = (showExpected && hasEnteredActual && discrepancy !== 0) || forceClose;
-  const retainedExceedsActual = hasEnteredActual && parsedRetained > parsedActual;
+  const retainedExceedsActual =
+    showExpected && hasEnteredActual && parsedRetained > parsedActual;
 
   function updateDenom(denom: number, count: number) {
     const safe = Math.max(0, Math.min(9999, count));
@@ -90,6 +91,11 @@ export function CloseShiftModal({
       return;
     }
     if (blindMode && !blindRevealed) {
+      if (parsedRetained > parsedActual) {
+        setRetainedInput(
+          parsedActual > 0 ? parsedActual.toLocaleString("id-ID") : "0"
+        );
+      }
       setBlindRevealed(true);
       return;
     }
@@ -188,101 +194,107 @@ export function CloseShiftModal({
             </div>
           )}
 
-          {/* Ringkasan Shift */}
-          <div className="space-y-2 text-xs">
-            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-              Ringkasan Shift · {summary.totalOrders} Order,{" "}
-              {summary.cancelledOrders} Batal
-            </div>
-            <div className="space-y-1.5 text-slate-700">
-              <div className="flex justify-between">
-                <span>Tunai ({summary.cashOrders})</span>
-                <span className="font-mono font-semibold text-slate-900 tabular-nums">
-                  {formatRupiah(summary.cashSales)}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span>QRIS ({summary.qrisOrders})</span>
-                <span className="font-mono font-semibold text-slate-900 tabular-nums">
-                  {formatRupiah(summary.qrisSales)}
-                </span>
-              </div>
-              {summary.platformBreakdown.map((p) => (
-                <div key={p.channel} className="flex justify-between">
-                  <span>
-                    {p.channelName} ({p.orders})
-                  </span>
-                  <span className="font-mono font-semibold text-slate-900 tabular-nums">
-                    {formatRupiah(p.revenue)}
-                  </span>
-                </div>
-              ))}
-              <div className="flex justify-between pt-2 border-t border-slate-200 text-sm font-bold text-slate-900">
-                <span>Total omzet</span>
-                <span className="font-mono tabular-nums">
-                  {formatRupiah(summary.totalRevenue)}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {/* Expected Cash Box (hidden until revealed in Blind Mode) */}
+          {/* Ringkasan Shift & Expected Cash Box (hidden until revealed in Blind Mode) */}
           {showExpected ? (
-            <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-1.5 text-xs">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-2">
-                Kas yang Seharusnya Ada
+            <>
+              <div className="space-y-2 text-xs">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  Ringkasan Shift · {summary.totalOrders} Order,{" "}
+                  {summary.cancelledOrders} Batal
+                </div>
+                <div className="space-y-1.5 text-slate-700">
+                  <div className="flex justify-between">
+                    <span>Tunai ({summary.cashOrders})</span>
+                    <span className="font-mono font-semibold text-slate-900 tabular-nums">
+                      {formatRupiah(summary.cashSales)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>QRIS ({summary.qrisOrders})</span>
+                    <span className="font-mono font-semibold text-slate-900 tabular-nums">
+                      {formatRupiah(summary.qrisSales)}
+                    </span>
+                  </div>
+                  {summary.platformBreakdown.map((p) => (
+                    <div key={p.channel} className="flex justify-between">
+                      <span>
+                        {p.channelName} ({p.orders})
+                      </span>
+                      <span className="font-mono font-semibold text-slate-900 tabular-nums">
+                        {formatRupiah(p.revenue)}
+                      </span>
+                    </div>
+                  ))}
+                  <div className="flex justify-between pt-2 border-t border-slate-200 text-sm font-bold text-slate-900">
+                    <span>Total omzet</span>
+                    <span className="font-mono tabular-nums">
+                      {formatRupiah(summary.totalRevenue)}
+                    </span>
+                  </div>
+                </div>
               </div>
-              <div className="flex justify-between text-slate-700">
-                <span>Modal awal</span>
-                <span className="font-mono tabular-nums">
-                  {formatRupiah(shift.openingCash)}
-                </span>
-              </div>
-              <div className="flex justify-between text-slate-700">
-                <span>+ Penjualan tunai</span>
-                <span className="font-mono tabular-nums">
-                  {formatRupiah(summary.cashSales)}
-                </span>
-              </div>
-              {summary.cashInTotal > 0 && (
-                <div className="flex justify-between text-emerald-800">
-                  <span>+ Kas masuk</span>
+
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-1.5 text-xs">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-2">
+                  Kas yang Seharusnya Ada
+                </div>
+                <div className="flex justify-between text-slate-700">
+                  <span>Modal awal</span>
                   <span className="font-mono tabular-nums">
-                    {formatRupiah(summary.cashInTotal)}
+                    {formatRupiah(shift.openingCash)}
                   </span>
                 </div>
-              )}
-              {summary.cashOutTotal > 0 && (
-                <div className="flex justify-between text-red-700">
-                  <span>− Kas keluar ({summary.cashOutCount})</span>
+                <div className="flex justify-between text-slate-700">
+                  <span>+ Penjualan tunai</span>
                   <span className="font-mono tabular-nums">
-                    {formatRupiah(summary.cashOutTotal)}
+                    {formatRupiah(summary.cashSales)}
                   </span>
                 </div>
-              )}
-              {summary.cashRefundCount > 0 && (
-                <div className="flex justify-between text-slate-500 italic">
-                  <span>Info: batal tunai ({summary.cashRefundCount})</span>
+                {summary.cashInTotal > 0 && (
+                  <div className="flex justify-between text-emerald-800">
+                    <span>+ Kas masuk</span>
+                    <span className="font-mono tabular-nums">
+                      {formatRupiah(summary.cashInTotal)}
+                    </span>
+                  </div>
+                )}
+                {summary.cashOutTotal > 0 && (
+                  <div className="flex justify-between text-red-700">
+                    <span>− Kas keluar ({summary.cashOutCount})</span>
+                    <span className="font-mono tabular-nums">
+                      {formatRupiah(summary.cashOutTotal)}
+                    </span>
+                  </div>
+                )}
+                {summary.cashRefundCount > 0 && (
+                  <div className="flex justify-between text-slate-500 italic">
+                    <span>Info: batal tunai ({summary.cashRefundCount})</span>
+                    <span className="font-mono tabular-nums">
+                      {formatRupiah(summary.cashRefundTotal)}
+                    </span>
+                  </div>
+                )}
+                <div className="flex justify-between pt-2 border-t border-slate-200 text-sm font-extrabold text-slate-900">
+                  <span>Seharusnya</span>
                   <span className="font-mono tabular-nums">
-                    {formatRupiah(summary.cashRefundTotal)}
+                    {formatRupiah(summary.expectedCash)}
                   </span>
                 </div>
-              )}
-              <div className="flex justify-between pt-2 border-t border-slate-200 text-sm font-extrabold text-slate-900">
-                <span>Seharusnya</span>
-                <span className="font-mono tabular-nums">
-                  {formatRupiah(summary.expectedCash)}
-                </span>
               </div>
-            </div>
+            </>
           ) : (
-            <div className="rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-3 text-xs text-amber-950 flex items-start gap-2">
+            <div className="rounded-xl bg-amber-50 border border-amber-200 px-4 py-3.5 text-xs text-amber-950 flex items-start gap-2.5">
               <Eye className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" />
-              <span>
-                <strong>Mode Hitung Buta aktif:</strong> hitung dan masukkan
-                uang fisik di laci terlebih dahulu, lalu klik{" "}
-                <strong>Cek selisih</strong> untuk melihat kas seharusnya.
-              </span>
+              <div className="space-y-1">
+                <div className="font-bold">
+                  Mode Hitung Buta Aktif (Langkah 1 dari 2)
+                </div>
+                <p className="leading-relaxed">
+                  Ringkasan penjualan dan kas seharusnya disembunyikan dulu.
+                  Hitung uang fisik di laci, masukkan nominalnya di bawah, lalu
+                  klik <strong>Cek selisih</strong>.
+                </p>
+              </div>
             </div>
           )}
 
@@ -416,53 +428,55 @@ export function CloseShiftModal({
             </div>
           )}
 
-          {/* Retained Cash for Next Shift */}
-          <div>
-            <label
-              htmlFor="close-retained-cash"
-              className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1.5"
-            >
-              Ditinggal untuk Modal Besok
-            </label>
-            <div className="relative">
-              <span
-                aria-hidden="true"
-                className="text-sm font-bold text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2"
+          {/* Retained Cash for Next Shift (shown after reveal in Blind Mode) */}
+          {showExpected && (
+            <div>
+              <label
+                htmlFor="close-retained-cash"
+                className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1.5"
               >
-                Rp
-              </span>
-              <input
-                id="close-retained-cash"
-                type="text"
-                inputMode="numeric"
-                value={retainedInput}
-                onChange={(e) => {
-                  const digits = e.target.value.replace(/[^0-9]/g, "").slice(0, 10);
-                  const cleaned = digits.replace(/^0+(?=\d)/, "");
-                  setRetainedInput(
-                    cleaned ? Number(cleaned).toLocaleString("id-ID") : ""
-                  );
-                }}
-                placeholder="200.000"
-                className={`w-full min-h-[42px] rounded-xl border pl-10 pr-4 py-2 text-sm font-bold font-mono text-slate-900 tabular-nums ${
-                  retainedExceedsActual
-                    ? "border-red-500"
-                    : "border-slate-300 focus:border-blue-700"
-                }`}
-              />
+                Ditinggal untuk Modal Besok
+              </label>
+              <div className="relative">
+                <span
+                  aria-hidden="true"
+                  className="text-sm font-bold text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2"
+                >
+                  Rp
+                </span>
+                <input
+                  id="close-retained-cash"
+                  type="text"
+                  inputMode="numeric"
+                  value={retainedInput}
+                  onChange={(e) => {
+                    const digits = e.target.value.replace(/[^0-9]/g, "").slice(0, 10);
+                    const cleaned = digits.replace(/^0+(?=\d)/, "");
+                    setRetainedInput(
+                      cleaned ? Number(cleaned).toLocaleString("id-ID") : ""
+                    );
+                  }}
+                  placeholder="200.000"
+                  className={`w-full min-h-[42px] rounded-xl border pl-10 pr-4 py-2 text-sm font-bold font-mono text-slate-900 tabular-nums ${
+                    retainedExceedsActual
+                      ? "border-red-500"
+                      : "border-slate-300 focus:border-blue-700"
+                  }`}
+                />
+              </div>
+              {hasEnteredActual && (
+                <p
+                  className={`text-xs mt-1.5 ${
+                    retainedExceedsActual ? "text-red-700 font-semibold" : "text-slate-600"
+                  }`}
+                >
+                  {retainedExceedsActual
+                    ? "Tidak boleh melebihi uang fisik di laci."
+                    : `Disetor ke pemilik: ${formatRupiah(depositCash)}`}
+                </p>
+              )}
             </div>
-            {hasEnteredActual && (
-              <p
-                className={`text-xs mt-1.5 ${
-                  retainedExceedsActual ? "text-red-700 font-semibold" : "text-slate-600"
-                }`}
-              >
-                {retainedExceedsActual
-                  ? "Tidak boleh melebihi uang fisik di laci."
-                  : `Disetor ke pemilik: ${formatRupiah(depositCash)}`}
-              </p>
-            )}
-          </div>
+          )}
         </div>
 
         {/* Footer */}
