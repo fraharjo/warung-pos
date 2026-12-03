@@ -166,26 +166,137 @@ export function UsersSettingsSection({
     }
   }
 
-  // Ojol platform manager
-  const [platformDraft, setPlatformDraft] = useState<PlatformConfig[]>(
-    initialSettings.platforms ?? []
+  // Ojol platform manager (string-backed inputs to avoid leading-zero bugs like "025")
+  interface PlatformDraftRow {
+    slug: string;
+    name: string;
+    markupInput: string;
+    commissionInput: string;
+  }
+  interface PlatformRowErrors {
+    name?: string;
+    markup?: string;
+    commission?: string;
+  }
+
+  function sanitizePercentInput(raw: string): string {
+    const cleaned = raw.replace(",", ".").replace(/[^0-9.]/g, "");
+    const parts = cleaned.split(".");
+    let intPart = parts[0] ?? "";
+    // Strip leading zeros (e.g., "025" -> "25"), keep single "0"
+    if (intPart.length > 1) {
+      intPart = intPart.replace(/^0+/, "") || "0";
+    }
+    if (intPart.length > 3) {
+      intPart = intPart.slice(0, 3);
+    }
+    if (parts.length > 1) {
+      const decPart = parts[1].slice(0, 2);
+      return `${intPart || "0"}.${decPart}`;
+    }
+    return intPart;
+  }
+
+  function toDraftRows(list: PlatformConfig[]): PlatformDraftRow[] {
+    return list.map((p) => ({
+      slug: p.slug,
+      name: p.name,
+      markupInput: String(p.markupPct ?? 0),
+      commissionInput: String(p.commissionPct ?? 0),
+    }));
+  }
+
+  const [platformDraft, setPlatformDraft] = useState<PlatformDraftRow[]>(() =>
+    toDraftRows(initialSettings.platforms ?? [])
   );
+  const [platformErrors, setPlatformErrors] = useState<
+    Record<number, PlatformRowErrors>
+  >({});
   const [savingPlatforms, setSavingPlatforms] = useState(false);
 
+  function validatePlatformRows(
+    rows: PlatformDraftRow[]
+  ): {
+    errors: Record<number, PlatformRowErrors>;
+    payload: PlatformConfig[];
+  } {
+    const errors: Record<number, PlatformRowErrors> = {};
+    const payload: PlatformConfig[] = [];
+    const seenNames = new Map<string, number>();
+
+    rows.forEach((row, idx) => {
+      const rowErr: PlatformRowErrors = {};
+      const trimmedName = row.name.trim();
+      if (!trimmedName) {
+        rowErr.name = "Nama platform wajib diisi.";
+      } else if (trimmedName.length < 2) {
+        rowErr.name = "Nama platform minimal 2 karakter.";
+      } else if (trimmedName.length > 24) {
+        rowErr.name = "Nama platform maksimal 24 karakter.";
+      } else if (!/[a-zA-Z0-9]/.test(trimmedName)) {
+        rowErr.name = "Nama platform harus mengandung huruf atau angka.";
+      } else {
+        const lower = trimmedName.toLowerCase();
+        if (seenNames.has(lower)) {
+          rowErr.name = `Nama platform "${trimmedName}" duplikat.`;
+        } else {
+          seenNames.set(lower, idx);
+        }
+      }
+
+      const markupVal =
+        row.markupInput.trim() === "" ? 0 : Number(row.markupInput);
+      if (Number.isNaN(markupVal) || !Number.isFinite(markupVal)) {
+        rowErr.markup = "Markup harus berupa angka yang valid.";
+      } else if (markupVal < 0 || markupVal > 200) {
+        rowErr.markup = "Markup harus antara 0% sampai 200%.";
+      }
+
+      const commVal =
+        row.commissionInput.trim() === "" ? 0 : Number(row.commissionInput);
+      if (Number.isNaN(commVal) || !Number.isFinite(commVal)) {
+        rowErr.commission = "Komisi harus berupa angka yang valid.";
+      } else if (commVal < 0 || commVal > 100) {
+        rowErr.commission = "Komisi harus antara 0% sampai 100%.";
+      }
+
+      if (rowErr.name || rowErr.markup || rowErr.commission) {
+        errors[idx] = rowErr;
+      } else {
+        payload.push({
+          slug: row.slug,
+          name: trimmedName,
+          markupPct: Math.round(markupVal * 100) / 100,
+          commissionPct: Math.round(commVal * 100) / 100,
+        });
+      }
+    });
+
+    return { errors, payload };
+  }
+
   async function savePlatforms() {
+    const { errors, payload } = validatePlatformRows(platformDraft);
+    if (Object.keys(errors).length > 0) {
+      setPlatformErrors(errors);
+      onNotify("error", "Periksa kembali isian platform ojol yang bertanda merah");
+      return;
+    }
+
+    setPlatformErrors({});
     setSavingPlatforms(true);
     try {
       const res = await fetch("/api/settings/platforms", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ platforms: platformDraft }),
+        body: JSON.stringify({ platforms: payload }),
       });
       const data = await res.json();
       if (!res.ok) {
         onNotify("error", data.error || "Gagal menyimpan platform ojol");
         return;
       }
-      setPlatformDraft(data.platforms);
+      setPlatformDraft(toDraftRows(data.platforms));
       const updated = { ...settings, platforms: data.platforms };
       setSettings(updated);
       onSettingsUpdated(updated);
@@ -897,86 +1008,159 @@ export function UsersSettingsSection({
                 <span className="w-10 shrink-0" aria-hidden="true" />
               </div>
             )}
-            {platformDraft.map((p, idx) => (
-              <div key={p.slug || idx} className="flex items-center gap-2">
-                <input
-                  type="text"
-                  aria-label={`Nama platform ${idx + 1}`}
-                  maxLength={24}
-                  value={p.name}
-                  onChange={(e) =>
-                    setPlatformDraft((prev) =>
-                      prev.map((item, i) =>
-                        i === idx ? { ...item, name: e.target.value } : item
-                      )
-                    )
-                  }
-                  className="flex-1 min-w-0 min-h-[40px] rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
-                />
-                <div className="relative w-24 shrink-0">
-                  <input
-                    type="number"
-                    aria-label={`Markup ${p.name || "platform"} (persen)`}
-                    min={0}
-                    max={200}
-                    step={1}
-                    value={p.markupPct ?? 0}
-                    onChange={(e) =>
-                      setPlatformDraft((prev) =>
-                        prev.map((item, i) =>
-                          i === idx
-                            ? { ...item, markupPct: Number(e.target.value) }
-                            : item
-                        )
-                      )
-                    }
-                    className="w-full min-h-[40px] rounded-lg border border-slate-300 pl-3 pr-7 py-2 text-sm font-mono text-slate-900 tabular-nums"
-                  />
-                  <span
-                    aria-hidden="true"
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-500"
-                  >
-                    %
-                  </span>
+            {platformDraft.map((p, idx) => {
+              const rowErr = platformErrors[idx];
+              const rowErrMessages = [
+                rowErr?.name,
+                rowErr?.markup,
+                rowErr?.commission,
+              ].filter(Boolean);
+
+              return (
+                <div key={p.slug || `new-${idx}`} className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      aria-label={`Nama platform ${idx + 1}`}
+                      aria-invalid={Boolean(rowErr?.name)}
+                      maxLength={24}
+                      value={p.name}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setPlatformDraft((prev) =>
+                          prev.map((item, i) =>
+                            i === idx ? { ...item, name: val } : item
+                          )
+                        );
+                        if (rowErr?.name) {
+                          setPlatformErrors((prev) => ({
+                            ...prev,
+                            [idx]: { ...prev[idx], name: undefined },
+                          }));
+                        }
+                      }}
+                      placeholder="Contoh: GoFood"
+                      className={`flex-1 min-w-0 min-h-[40px] rounded-lg border px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-700 ${
+                        rowErr?.name ? "border-red-600" : "border-slate-300"
+                      }`}
+                    />
+                    <div className="relative w-24 shrink-0">
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        aria-label={`Markup ${p.name || "platform"} (persen)`}
+                        aria-invalid={Boolean(rowErr?.markup)}
+                        value={p.markupInput}
+                        onChange={(e) => {
+                          const val = sanitizePercentInput(e.target.value);
+                          setPlatformDraft((prev) =>
+                            prev.map((item, i) =>
+                              i === idx ? { ...item, markupInput: val } : item
+                            )
+                          );
+                          if (rowErr?.markup) {
+                            setPlatformErrors((prev) => ({
+                              ...prev,
+                              [idx]: { ...prev[idx], markup: undefined },
+                            }));
+                          }
+                        }}
+                        onBlur={() => {
+                          if (p.markupInput.trim() === "") {
+                            setPlatformDraft((prev) =>
+                              prev.map((item, i) =>
+                                i === idx
+                                  ? { ...item, markupInput: "0" }
+                                  : item
+                              )
+                            );
+                          }
+                        }}
+                        placeholder="0"
+                        className={`w-full min-h-[40px] rounded-lg border pl-3 pr-7 py-2 text-sm font-mono text-slate-900 tabular-nums focus:border-blue-700 ${
+                          rowErr?.markup ? "border-red-600" : "border-slate-300"
+                        }`}
+                      />
+                      <span
+                        aria-hidden="true"
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-500"
+                      >
+                        %
+                      </span>
+                    </div>
+                    <div className="relative w-24 shrink-0">
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        aria-label={`Komisi ${p.name || "platform"} (persen)`}
+                        aria-invalid={Boolean(rowErr?.commission)}
+                        value={p.commissionInput}
+                        onChange={(e) => {
+                          const val = sanitizePercentInput(e.target.value);
+                          setPlatformDraft((prev) =>
+                            prev.map((item, i) =>
+                              i === idx
+                                ? { ...item, commissionInput: val }
+                                : item
+                            )
+                          );
+                          if (rowErr?.commission) {
+                            setPlatformErrors((prev) => ({
+                              ...prev,
+                              [idx]: { ...prev[idx], commission: undefined },
+                            }));
+                          }
+                        }}
+                        onBlur={() => {
+                          if (p.commissionInput.trim() === "") {
+                            setPlatformDraft((prev) =>
+                              prev.map((item, i) =>
+                                i === idx
+                                  ? { ...item, commissionInput: "0" }
+                                  : item
+                              )
+                            );
+                          }
+                        }}
+                        placeholder="20"
+                        className={`w-full min-h-[40px] rounded-lg border pl-3 pr-7 py-2 text-sm font-mono text-slate-900 tabular-nums focus:border-blue-700 ${
+                          rowErr?.commission
+                            ? "border-red-600"
+                            : "border-slate-300"
+                        }`}
+                      />
+                      <span
+                        aria-hidden="true"
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-500"
+                      >
+                        %
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPlatformDraft((prev) =>
+                          prev.filter((_, i) => i !== idx)
+                        );
+                        setPlatformErrors({});
+                      }}
+                      aria-label={`Hapus platform ${p.name}`}
+                      className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg border border-slate-300 bg-white text-red-700 hover:bg-red-50 cursor-pointer shrink-0"
+                    >
+                      <Trash2 className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                  </div>
+                  {rowErrMessages.length > 0 && (
+                    <p
+                      role="alert"
+                      className="text-xs font-medium text-red-700 pl-0.5"
+                    >
+                      {rowErrMessages.join(" ")}
+                    </p>
+                  )}
                 </div>
-                <div className="relative w-24 shrink-0">
-                  <input
-                    type="number"
-                    aria-label={`Komisi ${p.name || "platform"} (persen)`}
-                    min={0}
-                    max={100}
-                    step={0.5}
-                    value={p.commissionPct}
-                    onChange={(e) =>
-                      setPlatformDraft((prev) =>
-                        prev.map((item, i) =>
-                          i === idx
-                            ? { ...item, commissionPct: Number(e.target.value) }
-                            : item
-                        )
-                      )
-                    }
-                    className="w-full min-h-[40px] rounded-lg border border-slate-300 pl-3 pr-7 py-2 text-sm font-mono text-slate-900 tabular-nums"
-                  />
-                  <span
-                    aria-hidden="true"
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-500"
-                  >
-                    %
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setPlatformDraft((prev) => prev.filter((_, i) => i !== idx))
-                  }
-                  aria-label={`Hapus platform ${p.name}`}
-                  className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg border border-slate-300 bg-white text-red-700 hover:bg-red-50 cursor-pointer shrink-0"
-                >
-                  <Trash2 className="w-4 h-4" aria-hidden="true" />
-                </button>
-              </div>
-            ))}
+              );
+            })}
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -986,7 +1170,12 @@ export function UsersSettingsSection({
               onClick={() =>
                 setPlatformDraft((prev) => [
                   ...prev,
-                  { slug: "", name: "", commissionPct: 20, markupPct: 0 },
+                  {
+                    slug: "",
+                    name: "",
+                    commissionInput: "20",
+                    markupInput: "0",
+                  },
                 ])
               }
               className="min-h-[38px] px-3.5 py-1.5 rounded-lg border border-dashed border-slate-300 text-xs font-semibold text-slate-700 hover:border-slate-500 hover:text-slate-900 disabled:text-slate-400 disabled:cursor-not-allowed cursor-pointer"
