@@ -182,7 +182,7 @@ function mapUserRow(row: Record<string, unknown>): User {
 }
 
 export class PostgresDatabase implements DatabaseAdapter {
-  readonly adapterVersion = 15;
+  readonly adapterVersion = 16;
   private pool: Pool;
   private initPromise: Promise<void> | null = null;
 
@@ -294,6 +294,9 @@ export class PostgresDatabase implements DatabaseAdapter {
         ALTER TABLE store_settings ADD COLUMN IF NOT EXISTS quick_notes TEXT NOT NULL DEFAULT '';
         ALTER TABLE store_settings ADD COLUMN IF NOT EXISTS platforms TEXT NOT NULL DEFAULT '';
         ALTER TABLE store_settings ADD COLUMN IF NOT EXISTS blind_shift_close BOOLEAN NOT NULL DEFAULT FALSE;
+        ALTER TABLE store_settings ADD COLUMN IF NOT EXISTS enable_shift BOOLEAN NOT NULL DEFAULT TRUE;
+        ALTER TABLE store_settings ADD COLUMN IF NOT EXISTS enable_stock BOOLEAN NOT NULL DEFAULT TRUE;
+        ALTER TABLE store_settings ADD COLUMN IF NOT EXISTS enable_ojol BOOLEAN NOT NULL DEFAULT TRUE;
         ALTER TABLE order_items ADD COLUMN IF NOT EXISTS notes TEXT NOT NULL DEFAULT '';
         ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_payment_method_check;
         ALTER TABLE orders ADD COLUMN IF NOT EXISTS channel TEXT NOT NULL DEFAULT 'direct';
@@ -1074,13 +1077,20 @@ export class PostgresDatabase implements DatabaseAdapter {
       }
     }
 
+    const currentSettings = await this.getSettings();
+    const shiftEnabled = currentSettings.enableShift !== false;
+    const stockEnabled = currentSettings.enableStock !== false;
+    const ojolEnabled = currentSettings.enableOjol !== false;
+
     const channel = (input.channel || DIRECT_CHANNEL).trim();
     let channelName = DIRECT_CHANNEL_NAME;
     let commissionPct = 0;
     let markupPct = 0;
     let paymentMethod = input.paymentMethod;
     if (channel !== DIRECT_CHANNEL) {
-      const currentSettings = await this.getSettings();
+      if (!ojolEnabled) {
+        throw new AppError("Fitur order ojol sedang dinonaktifkan", 400);
+      }
       const platform = currentSettings.platforms.find((p) => p.slug === channel);
       if (!platform) {
         throw new AppError("Platform order tidak dikenal", 400);
@@ -1102,16 +1112,19 @@ export class PostgresDatabase implements DatabaseAdapter {
     }
 
     return this.withTx(async (client) => {
-      const shiftRes = await client.query(
-        "SELECT id FROM shifts WHERE status = 'open' ORDER BY id DESC LIMIT 1"
-      );
-      if (shiftRes.rows.length === 0) {
-        throw new AppError(
-          "Kasir belum dibuka. Buka kasir terlebih dahulu sebelum mencatat pesanan.",
-          400
+      let activeShiftId: number | null = null;
+      if (shiftEnabled) {
+        const shiftRes = await client.query(
+          "SELECT id FROM shifts WHERE status = 'open' ORDER BY id DESC LIMIT 1"
         );
+        if (shiftRes.rows.length === 0) {
+          throw new AppError(
+            "Kasir belum dibuka. Buka kasir terlebih dahulu sebelum mencatat pesanan.",
+            400
+          );
+        }
+        activeShiftId = Number(shiftRes.rows[0].id);
       }
-      const activeShiftId = Number(shiftRes.rows[0].id);
 
       const menuIds = Array.from(merged.keys()).sort((a, b) => a - b);
       const resolvedItems: Array<{
@@ -1142,24 +1155,26 @@ export class PostgresDatabase implements DatabaseAdapter {
         resolvedItems.push({ menu, qty, unitPrice, notes: itemNotes });
         totalAmount += unitPrice * qty;
 
-        const bundleItems = menu.bundleItems ?? [];
-        if (bundleItems.length > 0) {
-          for (const bi of bundleItems) {
-            const entry = componentNeeds.get(bi.menuId) ?? {
+        if (stockEnabled) {
+          const bundleItems = menu.bundleItems ?? [];
+          if (bundleItems.length > 0) {
+            for (const bi of bundleItems) {
+              const entry = componentNeeds.get(bi.menuId) ?? {
+                qty: 0,
+                viaBundles: new Set<string>(),
+              };
+              entry.qty += bi.quantity * qty;
+              entry.viaBundles.add(menu.name);
+              componentNeeds.set(bi.menuId, entry);
+            }
+          } else if (menu.trackStock) {
+            const entry = componentNeeds.get(menu.id) ?? {
               qty: 0,
               viaBundles: new Set<string>(),
             };
-            entry.qty += bi.quantity * qty;
-            entry.viaBundles.add(menu.name);
-            componentNeeds.set(bi.menuId, entry);
+            entry.qty += qty;
+            componentNeeds.set(menu.id, entry);
           }
-        } else if (menu.trackStock) {
-          const entry = componentNeeds.get(menu.id) ?? {
-            qty: 0,
-            viaBundles: new Set<string>(),
-          };
-          entry.qty += qty;
-          componentNeeds.set(menu.id, entry);
         }
       }
 
@@ -1429,6 +1444,13 @@ export class PostgresDatabase implements DatabaseAdapter {
         [finalReason, actor.name, id]
       );
 
+      const settingsRes = await client.query(
+        "SELECT enable_stock FROM store_settings WHERE id = 1"
+      );
+      const stockEnabled =
+        settingsRes.rows.length === 0 ||
+        settingsRes.rows[0].enable_stock !== false;
+
       const itemsRes = await client.query(
         "SELECT * FROM order_items WHERE order_id = $1 ORDER BY id ASC",
         [id]
@@ -1449,24 +1471,26 @@ export class PostgresDatabase implements DatabaseAdapter {
         };
         items.push(item);
 
-        const menuRes = await client.query(
-          "SELECT id, track_stock, bundle_items FROM menus WHERE id = $1",
-          [item.menuId]
-        );
-        if (menuRes.rows.length > 0) {
-          const bundleItems = parseBundleItems(menuRes.rows[0].bundle_items);
-          if (bundleItems.length > 0) {
-            for (const bi of bundleItems) {
+        if (stockEnabled) {
+          const menuRes = await client.query(
+            "SELECT id, track_stock, bundle_items FROM menus WHERE id = $1",
+            [item.menuId]
+          );
+          if (menuRes.rows.length > 0) {
+            const bundleItems = parseBundleItems(menuRes.rows[0].bundle_items);
+            if (bundleItems.length > 0) {
+              for (const bi of bundleItems) {
+                stockReturns.set(
+                  bi.menuId,
+                  (stockReturns.get(bi.menuId) ?? 0) + bi.quantity * item.quantity
+                );
+              }
+            } else if (Boolean(menuRes.rows[0].track_stock)) {
               stockReturns.set(
-                bi.menuId,
-                (stockReturns.get(bi.menuId) ?? 0) + bi.quantity * item.quantity
+                item.menuId,
+                (stockReturns.get(item.menuId) ?? 0) + item.quantity
               );
             }
-          } else if (Boolean(menuRes.rows[0].track_stock)) {
-            stockReturns.set(
-              item.menuId,
-              (stockReturns.get(item.menuId) ?? 0) + item.quantity
-            );
           }
         }
       }
@@ -1691,6 +1715,9 @@ export class PostgresDatabase implements DatabaseAdapter {
       quickNotes: parseQuickNotes(r.quick_notes),
       platforms: parsePlatforms(r.platforms),
       blindShiftClose: Boolean(r.blind_shift_close),
+      enableShift: r.enable_shift === undefined ? true : Boolean(r.enable_shift),
+      enableStock: r.enable_stock === undefined ? true : Boolean(r.enable_stock),
+      enableOjol: r.enable_ojol === undefined ? true : Boolean(r.enable_ojol),
     };
   }
 
@@ -1729,11 +1756,25 @@ export class PostgresDatabase implements DatabaseAdapter {
         settings.blindShiftClose !== undefined
           ? Boolean(settings.blindShiftClose)
           : cur.blindShiftClose,
+      enableShift:
+        settings.enableShift !== undefined
+          ? Boolean(settings.enableShift)
+          : cur.enableShift,
+      enableStock:
+        settings.enableStock !== undefined
+          ? Boolean(settings.enableStock)
+          : cur.enableStock,
+      enableOjol:
+        settings.enableOjol !== undefined
+          ? Boolean(settings.enableOjol)
+          : cur.enableOjol,
     };
 
     await this.pool.query(
       `UPDATE store_settings
-       SET store_name = $1, store_address = $2, store_phone = $3, receipt_footer = $4, store_logo = $5, qris_image = $6, quick_notes = $7, platforms = $8, blind_shift_close = $9
+       SET store_name = $1, store_address = $2, store_phone = $3, receipt_footer = $4,
+           store_logo = $5, qris_image = $6, quick_notes = $7, platforms = $8,
+           blind_shift_close = $9, enable_shift = $10, enable_stock = $11, enable_ojol = $12
        WHERE id = 1`,
       [
         next.storeName,
@@ -1745,6 +1786,9 @@ export class PostgresDatabase implements DatabaseAdapter {
         JSON.stringify(next.quickNotes),
         JSON.stringify(next.platforms),
         next.blindShiftClose,
+        next.enableShift,
+        next.enableStock,
+        next.enableOjol,
       ]
     );
     return next;
@@ -2120,7 +2164,7 @@ export class PostgresDatabase implements DatabaseAdapter {
         ]
       );
       await client.query(
-        "UPDATE store_settings SET quick_notes = $1, platforms = $2 WHERE id = 1",
+        "UPDATE store_settings SET quick_notes = $1, platforms = $2, enable_shift = TRUE, enable_stock = TRUE, enable_ojol = TRUE WHERE id = 1",
         [JSON.stringify(DEFAULT_QUICK_NOTES), JSON.stringify(DEFAULT_PLATFORMS)]
       );
     });

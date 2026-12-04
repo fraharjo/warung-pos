@@ -81,12 +81,22 @@ export function AdminClient({
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tabButtonRefs = useRef<Partial<Record<AdminTab, HTMLButtonElement | null>>>({});
 
+  const visibleTabs = TABS.filter((tab) => {
+    if (tab.id === "stock" && settings.enableStock === false) return false;
+    if (tab.id === "shifts" && settings.enableShift === false) return false;
+    return true;
+  });
+
+  const effectiveTab: AdminTab = visibleTabs.some((t) => t.id === activeTab)
+    ? activeTab
+    : "reports";
+
   useEffect(() => {
-    const el = tabButtonRefs.current[activeTab];
+    const el = tabButtonRefs.current[effectiveTab];
     if (el && typeof el.scrollIntoView === "function") {
       el.scrollIntoView({ behavior: "instant", inline: "center", block: "nearest" });
     }
-  }, [activeTab]);
+  }, [effectiveTab]);
 
   function showToast(type: "success" | "error", message: string) {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
@@ -162,9 +172,9 @@ export function AdminClient({
           className="relative w-full min-w-0 border-t border-slate-200 bg-white overflow-hidden"
         >
           <div className="max-w-7xl w-full mx-auto px-4 sm:px-6 flex items-center gap-1 overflow-x-auto py-2 pr-8 sm:pr-6">
-            {TABS.map((tab) => {
+            {visibleTabs.map((tab) => {
               const Icon = tab.icon;
-              const isActive = activeTab === tab.id;
+              const isActive = effectiveTab === tab.id;
               return (
                 <button
                   key={tab.id}
@@ -232,14 +242,15 @@ export function AdminClient({
 
       {/* Main Content */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-5 sm:py-6">
-        {activeTab === "reports" && (
+        {effectiveTab === "reports" && (
           <ReportsSection
             initialReport={initialReport}
             categories={categories}
+            enableStock={settings.enableStock !== false}
             onNotify={showToast}
           />
         )}
-        {activeTab === "stock" && (
+        {effectiveTab === "stock" && settings.enableStock !== false && (
           <StockSection
             initialStockMenus={initialMenus.filter(
               (m) => m.trackStock && !m.isArchived
@@ -248,30 +259,32 @@ export function AdminClient({
             onNotify={showToast}
           />
         )}
-        {activeTab === "orders" && (
+        {effectiveTab === "orders" && (
           <OrdersSection
             initialOrders={initialOrders}
             settings={settings}
             onNotify={showToast}
           />
         )}
-        {activeTab === "shifts" && (
+        {effectiveTab === "shifts" && settings.enableShift !== false && (
           <ShiftsSection
             initialShifts={initialShifts}
             settings={settings}
             onNotify={showToast}
           />
         )}
-        {activeTab === "menus" && (
+        {effectiveTab === "menus" && (
           <MenusSection
             initialMenus={initialMenus}
             categories={categories}
             platforms={settings.platforms}
+            enableStock={settings.enableStock !== false}
+            enableOjol={settings.enableOjol !== false}
             onCategoriesChange={setCategories}
             onNotify={showToast}
           />
         )}
-        {activeTab === "settings" && (
+        {effectiveTab === "settings" && (
           <UsersSettingsSection
             currentUserId={user.userId}
             initialUsers={initialUsers}

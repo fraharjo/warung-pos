@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { setSessionCookie } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { AppError } from "@/lib/errors";
 import { handleApiError, requireAdmin } from "@/lib/api-helpers";
@@ -33,6 +34,14 @@ export async function PATCH(
     const body = await parseJsonBody(request);
     const input = validateUpdateUserInput(body);
     const user = await db.updateUser(userId, input, admin.userId);
+    if (userId === admin.userId && user.isActive !== false) {
+      await setSessionCookie({
+        userId: user.id,
+        username: user.username,
+        name: user.name,
+        role: user.role,
+      });
+    }
     return NextResponse.json({ user });
   } catch (err) {
     return handleApiError(err);

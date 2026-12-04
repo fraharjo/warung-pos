@@ -60,6 +60,8 @@ interface MenusSectionProps {
   initialMenus: Menu[];
   categories: CategoryItem[];
   platforms?: PlatformConfig[];
+  enableStock?: boolean;
+  enableOjol?: boolean;
   onCategoriesChange: (categories: CategoryItem[]) => void;
   onNotify: (type: "success" | "error", message: string) => void;
 }
@@ -68,6 +70,8 @@ export function MenusSection({
   initialMenus,
   categories,
   platforms = [],
+  enableStock = true,
+  enableOjol = true,
   onCategoriesChange,
   onNotify,
 }: MenusSectionProps) {
@@ -121,8 +125,8 @@ export function MenusSection({
   const [dragOverId, setDragOverId] = useState<number | null>(null);
 
   const activePlatforms = useMemo(
-    () => platforms.filter((p) => p.isActive !== false),
-    [platforms]
+    () => (enableOjol ? platforms.filter((p) => p.isActive !== false) : []),
+    [platforms, enableOjol]
   );
 
   const menuById = useMemo(
@@ -870,7 +874,7 @@ export function MenusSection({
             <option value="name_desc">Nama: Z → A</option>
             <option value="price_asc">Harga: Termurah</option>
             <option value="price_desc">Harga: Termahal</option>
-            <option value="stock_desc">Stok: Terbanyak</option>
+            {enableStock && <option value="stock_desc">Stok: Terbanyak</option>}
           </select>
 
           {hasActiveFilter && (
@@ -988,13 +992,13 @@ export function MenusSection({
                                 Paket
                               </span>
                             )}
-                            {overrideCount > 0 && (
+                            {enableOjol && overrideCount > 0 && (
                               <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-md bg-amber-50 text-amber-900 whitespace-nowrap">
                                 <Bike className="w-3 h-3" aria-hidden="true" />
                                 {overrideCount} harga ojol
                               </span>
                             )}
-                            {!isBundle && menu.trackStock && (
+                            {enableStock && !isBundle && menu.trackStock && (
                               <span className="inline-flex items-center text-xs font-mono font-semibold px-2 py-0.5 rounded-md bg-blue-50 text-blue-900 whitespace-nowrap">
                                 Stok: {menu.stock}
                               </span>
@@ -1142,7 +1146,9 @@ export function MenusSection({
                     <th className="px-5 py-3">Nama Menu</th>
                     <th className="px-5 py-3">Kategori</th>
                     <th className="px-5 py-3 text-right">Harga</th>
-                    <th className="px-5 py-3 text-center">Stok / Paket</th>
+                    {enableStock && (
+                      <th className="px-5 py-3 text-center">Stok / Paket</th>
+                    )}
                     <th className="px-5 py-3 text-center">Status</th>
                     <th className="px-5 py-3 text-right">Aksi</th>
                   </tr>
@@ -1275,26 +1281,28 @@ export function MenusSection({
                           <div className="font-bold text-slate-900">
                             {formatRupiah(menu.price)}
                           </div>
-                          {overrideCount > 0 && (
+                          {enableOjol && overrideCount > 0 && (
                             <div className="text-[11px] font-sans font-semibold text-amber-800 mt-0.5">
                               {overrideCount} harga ojol khusus
                             </div>
                           )}
                         </td>
 
-                        <td className="px-5 py-3.5 text-center">
-                          {isBundle ? (
-                            <span className="inline-flex items-center text-xs font-semibold px-2.5 py-0.5 rounded-md bg-indigo-50 text-indigo-900 whitespace-nowrap">
-                              Ikut komponen
-                            </span>
-                          ) : menu.trackStock ? (
-                            <span className="inline-flex items-center text-xs font-mono font-semibold px-2.5 py-0.5 rounded-md bg-blue-50 text-blue-900 whitespace-nowrap">
-                              Ya ({menu.stock})
-                            </span>
-                          ) : (
-                            <span className="text-xs text-slate-600">Tidak</span>
-                          )}
-                        </td>
+                        {enableStock && (
+                          <td className="px-5 py-3.5 text-center">
+                            {isBundle ? (
+                              <span className="inline-flex items-center text-xs font-semibold px-2.5 py-0.5 rounded-md bg-indigo-50 text-indigo-900 whitespace-nowrap">
+                                Ikut komponen
+                              </span>
+                            ) : menu.trackStock ? (
+                              <span className="inline-flex items-center text-xs font-mono font-semibold px-2.5 py-0.5 rounded-md bg-blue-50 text-blue-900 whitespace-nowrap">
+                                Ya ({menu.stock})
+                              </span>
+                            ) : (
+                              <span className="text-xs text-slate-600">Tidak</span>
+                            )}
+                          </td>
+                        )}
 
                         <td className="px-5 py-3.5 text-center">
                           {menu.isArchived ? (
@@ -1673,7 +1681,7 @@ export function MenusSection({
                       </p>
                     )}
                   </div>
-                ) : (
+                ) : enableStock ? (
                   <div className="pt-2 border-t border-slate-200 space-y-2.5">
                     <label className="flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer">
                       <input
@@ -1710,7 +1718,7 @@ export function MenusSection({
                       </div>
                     )}
                   </div>
-                )}
+                ) : null}
               </div>
 
               {/* Per-menu Ojol Price Overrides */}

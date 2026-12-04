@@ -178,7 +178,7 @@ function buildInitialData(): LocalStoreData {
 }
 
 export class LocalJsonDatabase implements DatabaseAdapter {
-  readonly adapterVersion = 15;
+  readonly adapterVersion = 16;
   private writeQueue: Promise<unknown> = Promise.resolve();
   private rateLimits = new Map<string, { count: number; resetAt: number }>();
 
@@ -763,10 +763,14 @@ export class LocalJsonDatabase implements DatabaseAdapter {
         }
       }
 
-      const activeShift = [...(data.shifts ?? [])]
-        .reverse()
-        .find((s) => s.status === "open");
-      if (!activeShift) {
+      const shiftEnabled = data.settings.enableShift !== false;
+      const stockEnabled = data.settings.enableStock !== false;
+      const ojolEnabled = data.settings.enableOjol !== false;
+
+      const activeShift = shiftEnabled
+        ? [...(data.shifts ?? [])].reverse().find((s) => s.status === "open") ?? null
+        : null;
+      if (shiftEnabled && !activeShift) {
         throw new AppError(
           "Kasir belum dibuka. Buka kasir terlebih dahulu sebelum mencatat pesanan.",
           400
@@ -779,6 +783,9 @@ export class LocalJsonDatabase implements DatabaseAdapter {
       let markupPct = 0;
       let paymentMethod = input.paymentMethod;
       if (channel !== DIRECT_CHANNEL) {
+        if (!ojolEnabled) {
+          throw new AppError("Fitur order ojol sedang dinonaktifkan", 400);
+        }
         const platform = resolvePlatform(
           {
             platforms: Array.isArray(data.settings.platforms)
@@ -826,30 +833,32 @@ export class LocalJsonDatabase implements DatabaseAdapter {
         resolvedItems.push({ menu, qty, unitPrice, notes: itemNotes });
         totalAmount += unitPrice * qty;
 
-        const bundleItems = menu.bundleItems ?? [];
-        if (bundleItems.length > 0) {
-          for (const bi of bundleItems) {
-            const comp = data.menus.find((m) => m.id === bi.menuId);
-            if (comp && comp.trackStock) {
-              const need = bi.quantity * qty;
-              const entry = stockNeeds.get(comp.id) ?? {
-                menu: comp,
-                qty: 0,
-                viaBundles: new Set<string>(),
-              };
-              entry.qty += need;
-              entry.viaBundles.add(menu.name);
-              stockNeeds.set(comp.id, entry);
+        if (stockEnabled) {
+          const bundleItems = menu.bundleItems ?? [];
+          if (bundleItems.length > 0) {
+            for (const bi of bundleItems) {
+              const comp = data.menus.find((m) => m.id === bi.menuId);
+              if (comp && comp.trackStock) {
+                const need = bi.quantity * qty;
+                const entry = stockNeeds.get(comp.id) ?? {
+                  menu: comp,
+                  qty: 0,
+                  viaBundles: new Set<string>(),
+                };
+                entry.qty += need;
+                entry.viaBundles.add(menu.name);
+                stockNeeds.set(comp.id, entry);
+              }
             }
+          } else if (menu.trackStock) {
+            const entry = stockNeeds.get(menu.id) ?? {
+              menu,
+              qty: 0,
+              viaBundles: new Set<string>(),
+            };
+            entry.qty += qty;
+            stockNeeds.set(menu.id, entry);
           }
-        } else if (menu.trackStock) {
-          const entry = stockNeeds.get(menu.id) ?? {
-            menu,
-            qty: 0,
-            viaBundles: new Set<string>(),
-          };
-          entry.qty += qty;
-          stockNeeds.set(menu.id, entry);
         }
       }
 
@@ -929,7 +938,7 @@ export class LocalJsonDatabase implements DatabaseAdapter {
         externalRef:
           channel === DIRECT_CHANNEL ? "" : (input.externalRef ?? "").trim(),
         commissionPct,
-        shiftId: activeShift.id,
+        shiftId: activeShift ? activeShift.id : null,
         cancelReason: null,
         cancelledByName: null,
         cancelledAt: null,
@@ -997,40 +1006,42 @@ export class LocalJsonDatabase implements DatabaseAdapter {
       order.cancelledByName = actor.name;
       order.cancelledAt = now;
 
-      // Return stock for stock-tracked menus (and bundle components)
-      const stockReturns = new Map<number, { menu: Menu; qty: number }>();
-      for (const item of order.items) {
-        const menu = data.menus.find((m) => m.id === item.menuId);
-        if (!menu) continue;
-        const bundleItems = menu.bundleItems ?? [];
-        if (bundleItems.length > 0) {
-          for (const bi of bundleItems) {
-            const comp = data.menus.find((m) => m.id === bi.menuId);
-            if (comp && comp.trackStock) {
-              const entry = stockReturns.get(comp.id) ?? { menu: comp, qty: 0 };
-              entry.qty += bi.quantity * item.quantity;
-              stockReturns.set(comp.id, entry);
+      // Return stock for stock-tracked menus (and bundle components) when stock tracking is enabled
+      if (data.settings.enableStock !== false) {
+        const stockReturns = new Map<number, { menu: Menu; qty: number }>();
+        for (const item of order.items) {
+          const menu = data.menus.find((m) => m.id === item.menuId);
+          if (!menu) continue;
+          const bundleItems = menu.bundleItems ?? [];
+          if (bundleItems.length > 0) {
+            for (const bi of bundleItems) {
+              const comp = data.menus.find((m) => m.id === bi.menuId);
+              if (comp && comp.trackStock) {
+                const entry = stockReturns.get(comp.id) ?? { menu: comp, qty: 0 };
+                entry.qty += bi.quantity * item.quantity;
+                stockReturns.set(comp.id, entry);
+              }
             }
+          } else if (menu.trackStock) {
+            const entry = stockReturns.get(menu.id) ?? { menu, qty: 0 };
+            entry.qty += item.quantity;
+            stockReturns.set(menu.id, entry);
           }
-        } else if (menu.trackStock) {
-          const entry = stockReturns.get(menu.id) ?? { menu, qty: 0 };
-          entry.qty += item.quantity;
-          stockReturns.set(menu.id, entry);
         }
-      }
-      for (const { menu, qty } of stockReturns.values()) {
-        menu.stock += qty;
-        data.stockLogs.push({
-          id: ++data.counters.stockLogs,
-          menuId: menu.id,
-          menuName: menu.name,
-          changeAmount: qty,
-          stockAfter: menu.stock,
-          reason: "cancel",
-          note: `Batal ${order.orderNumber}: ${order.cancelReason}`,
-          createdByName: actor.name,
-          createdAt: now,
-        });
+        for (const { menu, qty } of stockReturns.values()) {
+          menu.stock += qty;
+          data.stockLogs.push({
+            id: ++data.counters.stockLogs,
+            menuId: menu.id,
+            menuName: menu.name,
+            changeAmount: qty,
+            stockAfter: menu.stock,
+            reason: "cancel",
+            note: `Batal ${order.orderNumber}: ${order.cancelReason}`,
+            createdByName: actor.name,
+            createdAt: now,
+          });
+        }
       }
 
       return { ...order };
@@ -1240,6 +1251,9 @@ export class LocalJsonDatabase implements DatabaseAdapter {
           }))
         : DEFAULT_PLATFORMS.map((p) => ({ ...p })),
       blindShiftClose: Boolean(data.settings.blindShiftClose),
+      enableShift: data.settings.enableShift !== false,
+      enableStock: data.settings.enableStock !== false,
+      enableOjol: data.settings.enableOjol !== false,
     };
   }
 
@@ -1289,6 +1303,18 @@ export class LocalJsonDatabase implements DatabaseAdapter {
           settings.blindShiftClose !== undefined
             ? Boolean(settings.blindShiftClose)
             : Boolean(data.settings.blindShiftClose),
+        enableShift:
+          settings.enableShift !== undefined
+            ? Boolean(settings.enableShift)
+            : data.settings.enableShift !== false,
+        enableStock:
+          settings.enableStock !== undefined
+            ? Boolean(settings.enableStock)
+            : data.settings.enableStock !== false,
+        enableOjol:
+          settings.enableOjol !== undefined
+            ? Boolean(settings.enableOjol)
+            : data.settings.enableOjol !== false,
       };
       return { ...data.settings };
     });
@@ -1511,6 +1537,9 @@ export class LocalJsonDatabase implements DatabaseAdapter {
         ...data.settings,
         quickNotes: [...DEFAULT_QUICK_NOTES],
         platforms: DEFAULT_PLATFORMS.map((p) => ({ ...p })),
+        enableShift: true,
+        enableStock: true,
+        enableOjol: true,
       };
       data.users = [
         {

@@ -216,6 +216,9 @@ export interface StoreSettings {
   quickNotes: string[];
   platforms: PlatformConfig[];
   blindShiftClose: boolean;
+  enableShift: boolean;
+  enableStock: boolean;
+  enableOjol: boolean;
 }
 
 export interface MenuSalesSummary {

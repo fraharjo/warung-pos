@@ -212,9 +212,16 @@ export function PosClient({
   const [notes, setNotes] = useState("");
   const [showExtraFields, setShowExtraFields] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("cash");
+  const shiftEnabled = settings.enableShift !== false;
+  const stockEnabled = settings.enableStock !== false;
+  const ojolEnabled = settings.enableOjol !== false;
+
   const platforms = useMemo(
-    () => (settings.platforms ?? []).filter((p) => p.isActive !== false),
-    [settings.platforms]
+    () =>
+      ojolEnabled
+        ? (settings.platforms ?? []).filter((p) => p.isActive !== false)
+        : [],
+    [settings.platforms, ojolEnabled]
   );
   const menuById = useMemo(
     () => new Map(menus.map((m) => [m.id, m])),
@@ -222,6 +229,9 @@ export function PosClient({
   );
 
   function getEffectiveStock(menu: Menu): { tracked: boolean; stock: number } {
+    if (!stockEnabled) {
+      return { tracked: false, stock: 0 };
+    }
     const bundleItems = menu.bundleItems ?? [];
     if (bundleItems.length > 0) {
       let minAvailable = Infinity;
@@ -300,9 +310,10 @@ export function PosClient({
             const id = Number(idStr);
             const menu = initialMenus.find((m) => m.id === id);
             if (menu && typeof qty === "number" && qty > 0) {
-              const clamped = menu.trackStock
-                ? Math.min(qty, Math.max(0, menu.stock))
-                : qty;
+              const clamped =
+                stockEnabled && menu.trackStock
+                  ? Math.min(qty, Math.max(0, menu.stock))
+                  : qty;
               if (clamped > 0) validCart[id] = clamped;
             }
           }
@@ -411,7 +422,7 @@ export function PosClient({
         fetch("/api/menus"),
         fetch("/api/orders"),
         fetch("/api/categories"),
-        fetch("/api/shifts"),
+        shiftEnabled ? fetch("/api/shifts") : Promise.resolve(null),
       ]);
       if (menusRes.ok) {
         const d = await menusRes.json();
@@ -425,7 +436,7 @@ export function PosClient({
         const d = await catRes.json();
         if (Array.isArray(d.categories)) setCategoryList(d.categories);
       }
-      if (shiftRes.ok) {
+      if (shiftRes && shiftRes.ok) {
         const d = await shiftRes.json();
         setActiveShift(d.activeShift ?? null);
         setLastClosedShift(d.lastClosedShift ?? null);
@@ -745,9 +756,10 @@ export function PosClient({
     orders.length
   );
 
-  const staleShift = activeShift ? isShiftStale(activeShift) : false;
+  const staleShift =
+    shiftEnabled && activeShift ? isShiftStale(activeShift) : false;
 
-  if (!activeShift && !closedShiftReport) {
+  if (shiftEnabled && !activeShift && !closedShiftReport) {
     return (
       <>
         <DemoBanner />
@@ -896,7 +908,7 @@ export function PosClient({
               <History className="w-4 h-4" aria-hidden="true" />
               <span>Riwayat</span>
             </button>
-            {activeShift && (
+            {shiftEnabled && activeShift && (
               <>
                 <span
                   aria-hidden="true"
@@ -1020,7 +1032,7 @@ export function PosClient({
             <span>Riwayat</span>
           </button>
         </div>
-        {activeShift && (
+        {shiftEnabled && activeShift && (
           <div className="md:hidden border-t border-slate-100 px-4 py-1.5 flex items-center justify-between gap-2 bg-slate-50 text-xs">
             <span className="text-slate-600 truncate">
               Shift #{activeShift.id} · sejak {formatTimeWIB(activeShift.openedAt)}
@@ -1844,7 +1856,11 @@ export function PosClient({
       ) : (
         /* TODAY HISTORY TAB */
         <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-5 space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div
+            className={`grid grid-cols-1 gap-3 ${
+              stockEnabled ? "sm:grid-cols-3" : "sm:grid-cols-2"
+            }`}
+          >
             <div className="bg-white rounded-xl border border-slate-200 p-4">
               <div className="text-xs font-semibold text-slate-600">
                 Pesanan Selesai Hari Ini
@@ -1861,27 +1877,29 @@ export function PosClient({
                 {formatRupiah(completedTodayRevenue)}
               </div>
             </div>
-            <div className="bg-white rounded-xl border border-slate-200 p-4">
-              <div className="text-xs font-semibold text-slate-600">
-                Sisa Stok Menu
+            {stockEnabled && (
+              <div className="bg-white rounded-xl border border-slate-200 p-4">
+                <div className="text-xs font-semibold text-slate-600">
+                  Sisa Stok Menu
+                </div>
+                <div className="flex flex-wrap gap-2 mt-2">
+                  {stockMenus.map((m) => (
+                    <span
+                      key={m.id}
+                      className={`text-xs font-bold font-mono px-2.5 py-1 rounded-md border tabular-nums ${
+                        m.stock === 0
+                          ? "bg-red-50 text-red-800 border-red-200"
+                          : m.stock <= 5
+                          ? "bg-amber-50 text-amber-900 border-amber-300"
+                          : "bg-slate-100 text-slate-800 border-slate-200"
+                      }`}
+                    >
+                      {m.name}: {m.stock} porsi
+                    </span>
+                  ))}
+                </div>
               </div>
-              <div className="flex flex-wrap gap-2 mt-2">
-                {stockMenus.map((m) => (
-                  <span
-                    key={m.id}
-                    className={`text-xs font-bold font-mono px-2.5 py-1 rounded-md border tabular-nums ${
-                      m.stock === 0
-                        ? "bg-red-50 text-red-800 border-red-200"
-                        : m.stock <= 5
-                        ? "bg-amber-50 text-amber-900 border-amber-300"
-                        : "bg-slate-100 text-slate-800 border-slate-200"
-                    }`}
-                  >
-                    {m.name}: {m.stock} porsi
-                  </span>
-                ))}
-              </div>
-            </div>
+            )}
           </div>
 
           <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
@@ -2151,7 +2169,7 @@ export function PosClient({
       />
 
       {/* Shift Modals: Cash Movement, Close Shift, Shift Report */}
-      {activeShift && (
+      {shiftEnabled && activeShift && (
         <>
           <CashMovementModal
             open={showCashModal}

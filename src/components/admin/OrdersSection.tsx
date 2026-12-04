@@ -147,7 +147,9 @@ export function OrdersSection({
       }
       onNotify(
         "success",
-        `Pesanan ${cancelTarget.orderNumber} dibatalkan & stok menu dikembalikan`
+        settings.enableStock !== false
+          ? `Pesanan ${cancelTarget.orderNumber} dibatalkan & stok menu dikembalikan`
+          : `Pesanan ${cancelTarget.orderNumber} dibatalkan`
       );
       setCancelTarget(null);
       setCancelReason("");
@@ -230,31 +232,36 @@ export function OrdersSection({
                 isInvalidDateRange ? "border-red-600 text-red-900" : "border-slate-300"
               }`}
             />
-            <label htmlFor="orders-source-filter" className="sr-only">
-              Filter sumber pesanan
-            </label>
-            <select
-              id="orders-source-filter"
-              value={sourceFilter}
-              onChange={(e) => {
-                setSourceFilter(e.target.value);
-                setCurrentPage(1);
-              }}
-              className="min-h-[38px] rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-900 bg-white"
-            >
-              <option value="all">Semua Sumber</option>
-              <option value="direct">Langsung (Warung)</option>
-              {(settings.platforms ?? []).length > 0 && (
-                <>
-                  <option value="ojol">Semua Ojol</option>
-                  {(settings.platforms ?? []).map((p) => (
-                    <option key={p.slug} value={p.slug}>
-                      {p.name}
-                    </option>
-                  ))}
-                </>
-              )}
-            </select>
+            {(settings.enableOjol !== false ||
+              orders.some((o) => o.channel !== "direct")) && (
+              <>
+                <label htmlFor="orders-source-filter" className="sr-only">
+                  Filter sumber pesanan
+                </label>
+                <select
+                  id="orders-source-filter"
+                  value={sourceFilter}
+                  onChange={(e) => {
+                    setSourceFilter(e.target.value);
+                    setCurrentPage(1);
+                  }}
+                  className="min-h-[38px] rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-900 bg-white"
+                >
+                  <option value="all">Semua Sumber</option>
+                  <option value="direct">Langsung (Warung)</option>
+                  {(settings.platforms ?? []).length > 0 && (
+                    <>
+                      <option value="ojol">Semua Ojol</option>
+                      {(settings.platforms ?? []).map((p) => (
+                        <option key={p.slug} value={p.slug}>
+                          {p.name}
+                        </option>
+                      ))}
+                    </>
+                  )}
+                </select>
+              </>
+            )}
             <label htmlFor="orders-payment-filter" className="sr-only">
               Filter metode pembayaran
             </label>
@@ -270,7 +277,10 @@ export function OrdersSection({
               <option value="all">Semua Metode</option>
               <option value="cash">Tunai</option>
               <option value="qris">QRIS</option>
-              <option value="platform">Platform Ojol</option>
+              {(settings.enableOjol !== false ||
+                orders.some((o) => o.paymentMethod === "platform")) && (
+                <option value="platform">Platform Ojol</option>
+              )}
             </select>
             <label htmlFor="orders-status-filter" className="sr-only">
               Filter status pesanan
@@ -589,12 +599,18 @@ export function OrdersSection({
                 <strong className="font-mono text-slate-900">
                   {formatRupiah(cancelTarget.totalAmount)}
                 </strong>{" "}
-                akan ditandai sebagai <strong>Dibatalkan</strong>. Stok menu yang
-                terpotong oleh pesanan ini akan{" "}
-                <strong className="text-emerald-800">
-                  otomatis dikembalikan
-                </strong>
-                .
+                akan ditandai sebagai <strong>Dibatalkan</strong>
+                {settings.enableStock !== false ? (
+                  <>
+                    . Stok menu yang terpotong oleh pesanan ini akan{" "}
+                    <strong className="text-emerald-800">
+                      otomatis dikembalikan
+                    </strong>
+                    .
+                  </>
+                ) : (
+                  "."
+                )}
               </p>
 
               <div className="space-y-2.5">

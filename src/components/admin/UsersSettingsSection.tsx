@@ -17,6 +17,7 @@ import {
   UserX,
   UserCheck,
   Trash2,
+  ToggleRight,
 } from "lucide-react";
 import { resizeImageFileToDataUrl } from "@/lib/image-client";
 import type {
@@ -28,7 +29,7 @@ import type {
 import { ConfirmModal } from "../ConfirmModal";
 import { BrandLogo } from "../BrandLogo";
 
-type SettingsSubTab = "profile" | "platforms" | "pos" | "users";
+type SettingsSubTab = "profile" | "features" | "platforms" | "pos" | "users";
 
 async function resizeImageToDataUrl(file: File): Promise<string> {
   if (file.type === "image/svg+xml") {
@@ -86,6 +87,7 @@ const SUB_TABS: Array<{
   icon: typeof Store;
 }> = [
   { id: "profile", label: "Profil & Struk", icon: Store },
+  { id: "features", label: "Fitur Aplikasi", icon: ToggleRight },
   { id: "platforms", label: "Platform Ojol", icon: Bike },
   { id: "pos", label: "Kasir & Shift", icon: Sliders },
   { id: "users", label: "Pengguna", icon: Users },
@@ -135,6 +137,37 @@ export function UsersSettingsSection({
 
   // Blind shift close toggle
   const [savingShiftMode, setSavingShiftMode] = useState(false);
+
+  // Feature flags draft & saving
+  const [featureDraft, setFeatureDraft] = useState({
+    enableShift: initialSettings.enableShift !== false,
+    enableStock: initialSettings.enableStock !== false,
+    enableOjol: initialSettings.enableOjol !== false,
+  });
+  const [savingFeatures, setSavingFeatures] = useState(false);
+
+  async function handleSaveFeatures() {
+    setSavingFeatures(true);
+    try {
+      const res = await fetch("/api/settings/features", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(featureDraft),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        onNotify("error", data.error || "Gagal menyimpan pengaturan fitur");
+        return;
+      }
+      setSettings(data.settings);
+      onSettingsUpdated(data.settings);
+      onNotify("success", "Pengaturan fitur aplikasi diperbarui");
+    } catch {
+      onNotify("error", "Koneksi gagal saat menyimpan pengaturan fitur");
+    } finally {
+      setSavingFeatures(false);
+    }
+  }
 
   // Ojol platform manager (string-backed inputs to avoid leading-zero bugs)
   interface PlatformDraftRow {
@@ -555,6 +588,24 @@ export function UsersSettingsSection({
     }
   }
 
+  const visibleSubTabs = SUB_TABS.filter((tab) => {
+    if (tab.id === "platforms" && settings.enableOjol === false) return false;
+    return true;
+  });
+
+  const effectiveSubTab: SettingsSubTab = visibleSubTabs.some(
+    (t) => t.id === subTab
+  )
+    ? subTab
+    : "profile";
+
+  const isSimplePreset =
+    !featureDraft.enableShift && !featureDraft.enableStock;
+  const isFullPreset =
+    featureDraft.enableShift &&
+    featureDraft.enableStock &&
+    featureDraft.enableOjol;
+
   return (
     <div className="space-y-5">
       {/* Sub-tabs Bar */}
@@ -563,9 +614,13 @@ export function UsersSettingsSection({
         aria-label="Sub-menu Pengaturan"
         className="bg-white rounded-xl border border-slate-200 p-1.5 flex items-center gap-1 overflow-x-auto"
       >
-        {SUB_TABS.map((tab) => {
+        {visibleSubTabs.map((tab) => {
           const Icon = tab.icon;
-          const active = subTab === tab.id;
+          const active = effectiveSubTab === tab.id;
+          const label =
+            tab.id === "pos" && settings.enableShift === false
+              ? "Kasir"
+              : tab.label;
           return (
             <button
               key={tab.id}
@@ -580,14 +635,14 @@ export function UsersSettingsSection({
               }`}
             >
               <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>{tab.label}</span>
+              <span>{label}</span>
             </button>
           );
         })}
       </div>
 
       {/* SUB-TAB 1: PROFIL & STRUK (with Live Receipt Preview) */}
-      {subTab === "profile" && (
+      {effectiveSubTab === "profile" && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
           <form
             onSubmit={handleSaveSettings}
@@ -902,8 +957,182 @@ export function UsersSettingsSection({
         </div>
       )}
 
+      {/* SUB-TAB: FITUR APLIKASI */}
+      {effectiveSubTab === "features" && (
+        <div className="bg-white rounded-xl border border-slate-200 overflow-hidden max-w-3xl">
+          <div className="px-5 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="font-bold text-slate-900 text-base">
+                Fitur &amp; Mode Aplikasi
+              </h2>
+              <p className="text-xs text-slate-600 mt-0.5">
+                Sembunyikan fitur yang belum dibutuhkan agar tampilan kasir &amp; admin tetap simpel, lalu aktifkan kembali kapan saja.
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() =>
+                  setFeatureDraft((prev) => ({
+                    ...prev,
+                    enableShift: false,
+                    enableStock: false,
+                  }))
+                }
+                className={`min-h-[36px] px-3 py-1.5 rounded-lg border text-xs font-semibold transition cursor-pointer ${
+                  isSimplePreset
+                    ? "bg-blue-50 border-blue-700 text-blue-800"
+                    : "bg-white border-slate-300 text-slate-700 hover:bg-slate-50"
+                }`}
+              >
+                Preset Simpel
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setFeatureDraft({
+                    enableShift: true,
+                    enableStock: true,
+                    enableOjol: true,
+                  })
+                }
+                className={`min-h-[36px] px-3 py-1.5 rounded-lg border text-xs font-semibold transition cursor-pointer ${
+                  isFullPreset
+                    ? "bg-blue-50 border-blue-700 text-blue-800"
+                    : "bg-white border-slate-300 text-slate-700 hover:bg-slate-50"
+                }`}
+              >
+                Preset Lengkap
+              </button>
+            </div>
+          </div>
+
+          <div className="divide-y divide-slate-200">
+            {/* Toggle 1: Shift Kasir */}
+            <div className="p-5 flex items-start justify-between gap-4">
+              <div>
+                <h3 className="font-bold text-slate-900 text-sm">
+                  Buka &amp; Tutup Kasir (Shift)
+                </h3>
+                <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                  Wajibkan kasir mengisi modal awal uang di laci, mencatat kas keluar, dan rekonsiliasi uang fisik saat tutup kasir.{" "}
+                  <strong>Jika dimatikan:</strong> kasir langsung masuk ke layar pilih menu tanpa modal Buka Kasir.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={featureDraft.enableShift}
+                aria-label="Aktifkan fitur Buka & Tutup Kasir"
+                onClick={() =>
+                  setFeatureDraft((prev) => ({
+                    ...prev,
+                    enableShift: !prev.enableShift,
+                  }))
+                }
+                className="shrink-0 mt-0.5 cursor-pointer"
+              >
+                <span
+                  className={`w-11 h-6 rounded-full p-0.5 transition flex items-center ${
+                    featureDraft.enableShift
+                      ? "bg-emerald-700 justify-end"
+                      : "bg-slate-300 justify-start"
+                  }`}
+                >
+                  <span className="w-5 h-5 rounded-full bg-white block shadow-xs" />
+                </span>
+              </button>
+            </div>
+
+            {/* Toggle 2: Stok Menu */}
+            <div className="p-5 flex items-start justify-between gap-4">
+              <div>
+                <h3 className="font-bold text-slate-900 text-sm">
+                  Manajemen Stok Menu
+                </h3>
+                <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                  Lacak sisa porsi menu harian, potong stok otomatis saat terjual, dan tahan pesanan saat stok habis.{" "}
+                  <strong>Jika dimatikan:</strong> tab Stok Menu disembunyikan dan semua menu aktif bebas dipesan tanpa batas stok.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={featureDraft.enableStock}
+                aria-label="Aktifkan fitur Manajemen Stok Menu"
+                onClick={() =>
+                  setFeatureDraft((prev) => ({
+                    ...prev,
+                    enableStock: !prev.enableStock,
+                  }))
+                }
+                className="shrink-0 mt-0.5 cursor-pointer"
+              >
+                <span
+                  className={`w-11 h-6 rounded-full p-0.5 transition flex items-center ${
+                    featureDraft.enableStock
+                      ? "bg-emerald-700 justify-end"
+                      : "bg-slate-300 justify-start"
+                  }`}
+                >
+                  <span className="w-5 h-5 rounded-full bg-white block shadow-xs" />
+                </span>
+              </button>
+            </div>
+
+            {/* Toggle 3: Order Ojol */}
+            <div className="p-5 flex items-start justify-between gap-4">
+              <div>
+                <h3 className="font-bold text-slate-900 text-sm">
+                  Order Ojol (GoFood, GrabFood, ShopeeFood)
+                </h3>
+                <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                  Tampilkan tab Ojol di layar kasir, markup harga otomatis, rincian komisi platform, dan pengaturan platform ojol.{" "}
+                  <strong>Jika dimatikan:</strong> kasir fokus melayani pesanan langsung (Tunai &amp; QRIS).
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={featureDraft.enableOjol}
+                aria-label="Aktifkan fitur Order Ojol"
+                onClick={() =>
+                  setFeatureDraft((prev) => ({
+                    ...prev,
+                    enableOjol: !prev.enableOjol,
+                  }))
+                }
+                className="shrink-0 mt-0.5 cursor-pointer"
+              >
+                <span
+                  className={`w-11 h-6 rounded-full p-0.5 transition flex items-center ${
+                    featureDraft.enableOjol
+                      ? "bg-emerald-700 justify-end"
+                      : "bg-slate-300 justify-start"
+                  }`}
+                >
+                  <span className="w-5 h-5 rounded-full bg-white block shadow-xs" />
+                </span>
+              </button>
+            </div>
+          </div>
+
+          <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex justify-end">
+            <button
+              type="button"
+              disabled={savingFeatures}
+              onClick={handleSaveFeatures}
+              className="min-h-[40px] inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-600 text-white text-xs sm:text-sm font-semibold cursor-pointer"
+            >
+              <Save className="w-4 h-4" aria-hidden="true" />
+              <span>{savingFeatures ? "Menyimpan..." : "Simpan Fitur"}</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* SUB-TAB 2: PLATFORM OJOL */}
-      {subTab === "platforms" && (
+      {effectiveSubTab === "platforms" && settings.enableOjol !== false && (
         <div className="bg-white rounded-xl border border-slate-200 overflow-hidden max-w-3xl">
           <div className="px-5 py-4 border-b border-slate-200">
             <h2 className="font-bold text-slate-900 text-base">
@@ -1160,7 +1389,7 @@ export function UsersSettingsSection({
       )}
 
       {/* SUB-TAB 3: KASIR & SHIFT */}
-      {subTab === "pos" && (
+      {effectiveSubTab === "pos" && (
         <div className="space-y-4 max-w-3xl">
           {/* Custom Quick Notes Manager */}
           <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
@@ -1246,40 +1475,42 @@ export function UsersSettingsSection({
           </div>
 
           {/* Blind Shift Close Mode */}
-          <div className="bg-white rounded-xl border border-slate-200 p-5 flex items-start justify-between gap-4">
-            <div>
-              <h2 className="font-bold text-slate-900 text-base">
-                Mode Hitung Buta (Tutup Kasir)
-              </h2>
-              <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-                Jika aktif, kasir mengisi jumlah uang fisik di laci terlebih dahulu tanpa melihat angka kas seharusnya, baru selisihnya ditampilkan setelah diinput.
-              </p>
-            </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={Boolean(settings.blindShiftClose)}
-              disabled={savingShiftMode}
-              onClick={toggleBlindShiftClose}
-              className="shrink-0 mt-0.5 cursor-pointer"
-              aria-label="Aktifkan mode hitung buta saat tutup kasir"
-            >
-              <span
-                className={`w-11 h-6 rounded-full p-0.5 transition flex items-center ${
-                  settings.blindShiftClose
-                    ? "bg-blue-700 justify-end"
-                    : "bg-slate-300 justify-start"
-                }`}
+          {settings.enableShift !== false && (
+            <div className="bg-white rounded-xl border border-slate-200 p-5 flex items-start justify-between gap-4">
+              <div>
+                <h2 className="font-bold text-slate-900 text-base">
+                  Mode Hitung Buta (Tutup Kasir)
+                </h2>
+                <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                  Jika aktif, kasir mengisi jumlah uang fisik di laci terlebih dahulu tanpa melihat angka kas seharusnya, baru selisihnya ditampilkan setelah diinput.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={Boolean(settings.blindShiftClose)}
+                disabled={savingShiftMode}
+                onClick={toggleBlindShiftClose}
+                className="shrink-0 mt-0.5 cursor-pointer"
+                aria-label="Aktifkan mode hitung buta saat tutup kasir"
               >
-                <span className="w-5 h-5 rounded-full bg-white block shadow-xs" />
-              </span>
-            </button>
-          </div>
+                <span
+                  className={`w-11 h-6 rounded-full p-0.5 transition flex items-center ${
+                    settings.blindShiftClose
+                      ? "bg-blue-700 justify-end"
+                      : "bg-slate-300 justify-start"
+                  }`}
+                >
+                  <span className="w-5 h-5 rounded-full bg-white block shadow-xs" />
+                </span>
+              </button>
+            </div>
+          )}
         </div>
       )}
 
       {/* SUB-TAB 4: PENGGUNA */}
-      {subTab === "users" && (
+      {effectiveSubTab === "users" && (
         <div className="bg-white rounded-xl border border-slate-200 overflow-hidden max-w-3xl">
           <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
             <div>

@@ -25,6 +25,9 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   quickNotes: [...DEFAULT_QUICK_NOTES],
   platforms: DEFAULT_PLATFORMS.map((p) => ({ ...p })),
   blindShiftClose: false,
+  enableShift: true,
+  enableStock: true,
+  enableOjol: true,
 };
 
 export const DEFAULT_MENUS: Array<{

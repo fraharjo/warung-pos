@@ -25,6 +25,7 @@ import type { CategoryItem, SalesReport } from "@/lib/types";
 interface ReportsSectionProps {
   initialReport: SalesReport;
   categories?: CategoryItem[];
+  enableStock?: boolean;
   onNotify?: (type: "success" | "error", message: string) => void;
 }
 
@@ -48,6 +49,7 @@ function formatDayTick(yyyyMmDd: string): string {
 export function ReportsSection({
   initialReport,
   categories = [],
+  enableStock = true,
   onNotify,
 }: ReportsSectionProps) {
   const categoryNameMap = Object.fromEntries(
@@ -590,7 +592,9 @@ export function ReportsSection({
             Rekap Terjual per Menu
           </h2>
           <p className="text-xs text-slate-600 mt-0.5">
-            Rekap jumlah terjual dan sisa stok tiap menu pada periode {periodLabel}.
+            {enableStock
+              ? `Rekap jumlah terjual dan sisa stok tiap menu pada periode ${periodLabel}.`
+              : `Rekap jumlah terjual dan omzet tiap menu pada periode ${periodLabel}.`}
           </p>
         </div>
 
@@ -617,24 +621,26 @@ export function ReportsSection({
                 </div>
               </div>
 
-              <div className="flex items-center justify-between pt-1.5 border-t border-slate-100 text-xs">
-                <span className="text-slate-600">Sisa Stok</span>
-                {item.trackStock ? (
-                  <span
-                    className={`inline-flex items-center font-mono font-bold px-2 py-0.5 rounded-md whitespace-nowrap ${
-                      item.currentStock === 0
-                        ? "bg-red-100 text-red-800"
-                        : item.currentStock <= 5
-                        ? "bg-amber-100 text-amber-900"
-                        : "bg-emerald-100 text-emerald-900"
-                    }`}
-                  >
-                    {item.currentStock} ptg
-                  </span>
-                ) : (
-                  <span className="text-slate-600">Hitung terjual saja</span>
-                )}
-              </div>
+              {enableStock && (
+                <div className="flex items-center justify-between pt-1.5 border-t border-slate-100 text-xs">
+                  <span className="text-slate-600">Sisa Stok</span>
+                  {item.trackStock ? (
+                    <span
+                      className={`inline-flex items-center font-mono font-bold px-2 py-0.5 rounded-md whitespace-nowrap ${
+                        item.currentStock === 0
+                          ? "bg-red-100 text-red-800"
+                          : item.currentStock <= 5
+                          ? "bg-amber-100 text-amber-900"
+                          : "bg-emerald-100 text-emerald-900"
+                      }`}
+                    >
+                      {item.currentStock} ptg
+                    </span>
+                  ) : (
+                    <span className="text-slate-600">Hitung terjual saja</span>
+                  )}
+                </div>
+              )}
             </div>
           ))}
         </div>
@@ -647,7 +653,7 @@ export function ReportsSection({
                 <th className="px-5 py-3">Menu</th>
                 <th className="px-5 py-3">Kategori</th>
                 <th className="px-5 py-3 text-right">Terjual</th>
-                <th className="px-5 py-3 text-right">Sisa Stok</th>
+                {enableStock && <th className="px-5 py-3 text-right">Sisa Stok</th>}
                 <th className="px-5 py-3 text-right">Total Penjualan</th>
               </tr>
             </thead>
@@ -665,25 +671,27 @@ export function ReportsSection({
                   <td className="px-5 py-3.5 text-right font-mono font-bold text-slate-900 tabular-nums">
                     {item.quantitySold}
                   </td>
-                  <td className="px-5 py-3.5 text-right tabular-nums">
-                    {item.trackStock ? (
-                      <span
-                        className={`inline-flex items-center text-xs font-mono font-bold px-2.5 py-0.5 rounded-md whitespace-nowrap ${
-                          item.currentStock === 0
-                            ? "bg-red-100 text-red-800"
-                            : item.currentStock <= 5
-                            ? "bg-amber-100 text-amber-900"
-                            : "bg-emerald-100 text-emerald-900"
-                        }`}
-                      >
-                        {item.currentStock} ptg
-                      </span>
-                    ) : (
-                      <span className="text-xs text-slate-600">
-                        Hitung terjual saja
-                      </span>
-                    )}
-                  </td>
+                  {enableStock && (
+                    <td className="px-5 py-3.5 text-right tabular-nums">
+                      {item.trackStock ? (
+                        <span
+                          className={`inline-flex items-center text-xs font-mono font-bold px-2.5 py-0.5 rounded-md whitespace-nowrap ${
+                            item.currentStock === 0
+                              ? "bg-red-100 text-red-800"
+                              : item.currentStock <= 5
+                              ? "bg-amber-100 text-amber-900"
+                              : "bg-emerald-100 text-emerald-900"
+                          }`}
+                        >
+                          {item.currentStock} ptg
+                        </span>
+                      ) : (
+                        <span className="text-xs text-slate-600">
+                          Hitung terjual saja
+                        </span>
+                      )}
+                    </td>
+                  )}
                   <td className="px-5 py-3.5 text-right font-mono font-bold text-blue-700 tabular-nums">
                     {formatRupiah(item.totalRevenue)}
                   </td>

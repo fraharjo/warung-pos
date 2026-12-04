@@ -575,7 +575,26 @@ export function validateUpdateSettingsInput(
   if (body.blindShiftClose !== undefined) {
     out.blindShiftClose = Boolean(body.blindShiftClose);
   }
+  if (body.enableShift !== undefined) {
+    out.enableShift = Boolean(body.enableShift);
+  }
+  if (body.enableStock !== undefined) {
+    out.enableStock = Boolean(body.enableStock);
+  }
+  if (body.enableOjol !== undefined) {
+    out.enableOjol = Boolean(body.enableOjol);
+  }
   return out;
+}
+
+export function validateFeatureFlagsInput(
+  body: Record<string, unknown>
+): Pick<StoreSettings, "enableShift" | "enableStock" | "enableOjol"> {
+  return {
+    enableShift: body.enableShift === undefined ? true : Boolean(body.enableShift),
+    enableStock: body.enableStock === undefined ? true : Boolean(body.enableStock),
+    enableOjol: body.enableOjol === undefined ? true : Boolean(body.enableOjol),
+  };
 }
 
 export function validateOpenShiftInput(
