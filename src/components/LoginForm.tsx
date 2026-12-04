@@ -11,12 +11,14 @@ import {
   ChevronDown,
 } from "lucide-react";
 import { BrandLogo } from "./BrandLogo";
+import { isDemoMode } from "@/lib/demo";
 
-const IS_DEMO_MODE = process.env.NEXT_PUBLIC_DEMO_MODE === "true";
+const IS_DEMO_MODE = isDemoMode();
 
 const SHOW_DEMO_ACCOUNTS =
   IS_DEMO_MODE ||
   process.env.NODE_ENV !== "production" ||
+  process.env.NEXT_PUBLIC_VERCEL_ENV === "preview" ||
   process.env.NEXT_PUBLIC_SHOW_DEMO_ACCOUNTS === "true";
 
 interface LoginFormProps {

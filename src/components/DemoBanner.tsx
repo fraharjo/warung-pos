@@ -1,8 +1,9 @@
 "use client";
 
 import { Info } from "lucide-react";
+import { isDemoMode } from "@/lib/demo";
 
-const IS_DEMO_MODE = process.env.NEXT_PUBLIC_DEMO_MODE === "true";
+const IS_DEMO_MODE = isDemoMode();
 
 export function DemoBanner() {
   if (!IS_DEMO_MODE) return null;
