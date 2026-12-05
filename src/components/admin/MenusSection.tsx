@@ -1578,7 +1578,9 @@ export function MenusSection({
                       <span>Menu Paket (Combo)</span>
                     </div>
                     <p className="text-[11px] text-slate-600 mt-0.5">
-                      Saat paket terjual, stok tiap menu komponen otomatis ikut terpotong (dan kembali saat dibatalkan).
+                      {enableStock
+                        ? "Saat paket terjual, stok tiap menu komponen otomatis ikut terpotong (dan kembali saat dibatalkan)."
+                        : "Gabungkan beberapa menu menjadi satu paket dengan harga sendiri."}
                     </p>
                   </div>
                   <input
@@ -1609,7 +1611,7 @@ export function MenusSection({
                         {componentCandidates.map((c) => (
                           <option key={c.id} value={c.id}>
                             {c.name}
-                            {c.trackStock ? ` (Stok: ${c.stock})` : ""}
+                            {enableStock && c.trackStock ? ` (Stok: ${c.stock})` : ""}
                           </option>
                         ))}
                       </select>
