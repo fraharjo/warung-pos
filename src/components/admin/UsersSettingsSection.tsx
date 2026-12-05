@@ -122,9 +122,11 @@ export function UsersSettingsSection({
   const [resetUserId, setResetUserId] = useState<number | null>(null);
   const [newPassword, setNewPassword] = useState("");
 
-  // Deactivate user confirmation
+  // Deactivate & Delete user confirmation
   const [deactivateTarget, setDeactivateTarget] = useState<User | null>(null);
   const [updatingUserStatus, setUpdatingUserStatus] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<User | null>(null);
+  const [deletingUser, setDeletingUser] = useState(false);
 
   // Store settings saving
   const [savingSettings, setSavingSettings] = useState(false);
@@ -585,6 +587,28 @@ export function UsersSettingsSection({
       onNotify("error", "Koneksi gagal saat mengubah status akun");
     } finally {
       setUpdatingUserStatus(false);
+    }
+  }
+
+  async function confirmDeleteUser() {
+    if (!deleteTarget) return;
+    setDeletingUser(true);
+    try {
+      const res = await fetch(`/api/users/${deleteTarget.id}`, {
+        method: "DELETE",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        onNotify("error", data.error || "Gagal menghapus akun");
+        return;
+      }
+      onNotify("success", `Akun "${deleteTarget.username}" dihapus permanen`);
+      setDeleteTarget(null);
+      await reloadUsers();
+    } catch {
+      onNotify("error", "Koneksi gagal saat menghapus akun");
+    } finally {
+      setDeletingUser(false);
     }
   }
 
@@ -1744,28 +1768,41 @@ export function UsersSettingsSection({
                         <span>Password</span>
                       </button>
 
-                      {u.id !== currentUserId &&
-                        (isUserActive ? (
+                      {u.id !== currentUserId && (
+                        <>
+                          {isUserActive ? (
+                            <button
+                              type="button"
+                              disabled={updatingUserStatus || deletingUser}
+                              onClick={() => setDeactivateTarget(u)}
+                              className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
+                            >
+                              <UserX className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                              <span>Nonaktifkan</span>
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={updatingUserStatus || deletingUser}
+                              onClick={() => setUserActiveStatus(u, true)}
+                              className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
+                            >
+                              <UserCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                              <span>Aktifkan</span>
+                            </button>
+                          )}
                           <button
                             type="button"
-                            disabled={updatingUserStatus}
-                            onClick={() => setDeactivateTarget(u)}
-                            className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
+                            disabled={updatingUserStatus || deletingUser}
+                            onClick={() => setDeleteTarget(u)}
+                            aria-label={`Hapus permanen akun ${u.username}`}
+                            title="Hapus permanen akun"
+                            className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg border border-slate-300 bg-white text-red-700 hover:bg-red-50 hover:border-red-300 cursor-pointer shrink-0"
                           >
-                            <UserX className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                            <span>Nonaktifkan</span>
+                            <Trash2 className="w-4 h-4" aria-hidden="true" />
                           </button>
-                        ) : (
-                          <button
-                            type="button"
-                            disabled={updatingUserStatus}
-                            onClick={() => setUserActiveStatus(u, true)}
-                            className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
-                          >
-                            <UserCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                            <span>Aktifkan</span>
-                          </button>
-                        ))}
+                        </>
+                      )}
                     </div>
                   </div>
 
@@ -1822,6 +1859,24 @@ export function UsersSettingsSection({
             setUserActiveStatus(deactivateTarget, false);
           }
         }}
+      />
+
+      {/* Permanent Delete User Confirmation Modal */}
+      <ConfirmModal
+        open={deleteTarget !== null}
+        title={
+          deleteTarget ? `Hapus permanen akun "${deleteTarget.username}"?` : ""
+        }
+        description={
+          deleteTarget
+            ? `Akun ${deleteTarget.name} (@${deleteTarget.username}) akan dihapus permanen dan tidak bisa dikembalikan. Jika staf sudah pernah mencatat transaksi dan hanya ingin mencabut aksesnya, disarankan pakai Nonaktifkan.`
+            : ""
+        }
+        confirmLabel="Ya, Hapus Permanen"
+        tone="danger"
+        loading={deletingUser}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={confirmDeleteUser}
       />
     </div>
   );
