@@ -1,9 +1,16 @@
 {
-  "name": "Warung POS — Kasir, Pesanan & Stok",
+  "name": "Warung POS",
   "short_name": "Warung POS",
-  "description": "Aplikasi kasir, pencatatan pesanan, laporan penjualan, dan manajemen stok untuk warung & UMKM kuliner",
-  "start_url": "/",
+  "description": "Aplikasi Kasir POS & Stok",
+  "start_url": "/pos",
   "display": "standalone",
   "background_color": "#F8FAFC",
-  "theme_color": "#1D4ED8"
+  "theme_color": "#0F172A",
+  "icons": [
+    {
+      "src": "/favicon.ico",
+      "sizes": "64x64 32x32 24x24 16x16",
+      "type": "image/x-icon"
+    }
+  ]
 }

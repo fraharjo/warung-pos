@@ -22,6 +22,9 @@ import {
   Bike,
   Wallet,
   Lock,
+  Wifi,
+  WifiOff,
+  CloudUpload,
 } from "lucide-react";
 import {
   CATEGORY_LABELS,
@@ -35,8 +38,14 @@ import {
   paymentLabel,
 } from "@/lib/channels";
 import { isShiftStale } from "@/lib/shifts";
+import {
+  enqueueOfflineOrder,
+  listOfflineOrders,
+  removeOfflineOrder,
+} from "@/lib/offline-queue";
 import type {
   CategoryItem,
+  CreateOrderInput,
   Menu,
   Order,
   PaymentMethod,
@@ -260,6 +269,10 @@ export function PosClient({
   // UI feedback
   const [submitting, setSubmitting] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [isOnline, setIsOnline] = useState(true);
+  const [pendingOfflineCount, setPendingOfflineCount] = useState(0);
+  const [syncingOffline, setSyncingOffline] = useState(false);
+  const syncingRef = useRef(false);
   const [toast, setToast] = useState<{
     type: "error" | "success";
     message: string;
@@ -414,6 +427,85 @@ export function PosClient({
     observer.observe(el);
     return () => observer.disconnect();
   }, [activeTab]);
+
+  async function syncOfflineOrders(silent = false) {
+    if (syncingRef.current) return;
+    if (typeof navigator !== "undefined" && !navigator.onLine) return;
+    const queued = await listOfflineOrders();
+    setPendingOfflineCount(queued.length);
+    if (queued.length === 0) return;
+
+    syncingRef.current = true;
+    setSyncingOffline(true);
+    let syncedCount = 0;
+    let failedMsg: string | null = null;
+
+    try {
+      for (const item of queued) {
+        try {
+          const res = await fetch("/api/orders", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(item.payload),
+          });
+          if (res.ok) {
+            await removeOfflineOrder(item.localId);
+            syncedCount += 1;
+          } else {
+            const d = await res.json().catch(() => ({}));
+            failedMsg = d.error || "Sebagian pesanan offline gagal disinkronkan";
+            break;
+          }
+        } catch {
+          setIsOnline(false);
+          break;
+        }
+      }
+
+      const remaining = await listOfflineOrders();
+      setPendingOfflineCount(remaining.length);
+
+      if (syncedCount > 0) {
+        showToast(
+          "success",
+          `${syncedCount} pesanan offline berhasil disinkronkan ke server`
+        );
+        await refreshData();
+      } else if (failedMsg && !silent) {
+        showToast("error", failedMsg);
+      }
+    } finally {
+      syncingRef.current = false;
+      setSyncingOffline(false);
+    }
+  }
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    setIsOnline(navigator.onLine);
+    listOfflineOrders().then((list) => {
+      setPendingOfflineCount(list.length);
+      if (navigator.onLine && list.length > 0) {
+        syncOfflineOrders(true);
+      }
+    });
+
+    const handleOnline = () => {
+      setIsOnline(true);
+      syncOfflineOrders(false);
+    };
+    const handleOffline = () => {
+      setIsOnline(false);
+    };
+
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
+    return () => {
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("offline", handleOffline);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   async function refreshData() {
     setRefreshing(true);
@@ -675,32 +767,95 @@ export function PosClient({
     }
 
     setSubmitting(true);
+    const trimmedName = customerName.trim();
+    const trimmedTable = tableNumber.trim();
+    const resolvedCustomerName =
+      !isPlatformOrder && diningMode === "dine_in" && trimmedTable
+        ? trimmedName
+          ? `Meja ${trimmedTable} · ${trimmedName}`
+          : `Meja ${trimmedTable}`
+        : trimmedName;
+
+    const orderPayload: CreateOrderInput = {
+      customerName: resolvedCustomerName,
+      paymentMethod: isPlatformOrder ? "platform" : paymentMethod,
+      amountPaid: effectivePaid,
+      notes: composeOrderNotes(),
+      channel: isPlatformOrder ? channel : "direct",
+      externalRef: isPlatformOrder ? externalRef.trim() : "",
+      items: cartEntries.map((entry) => ({
+        menuId: entry.menu.id,
+        quantity: entry.quantity,
+        notes: formatItemNoteText(itemNotes[entry.menu.id]) || undefined,
+      })),
+    };
+
+    async function saveLocallyOffline() {
+      const queued = await enqueueOfflineOrder(orderPayload);
+      const remaining = await listOfflineOrders();
+      setPendingOfflineCount(remaining.length);
+
+      const localOrder: Order = {
+        id: -Date.now(),
+        orderNumber: queued.tempOrderNumber,
+        customerName: resolvedCustomerName || "Pelanggan Umum",
+        cashierId: user.userId,
+        cashierName: user.name,
+        totalAmount,
+        paymentMethod: orderPayload.paymentMethod,
+        amountPaid: effectivePaid,
+        changeAmount: Math.max(0, effectivePaid - totalAmount),
+        status: "completed",
+        notes: orderPayload.notes || "",
+        channel: orderPayload.channel || "direct",
+        channelName: activePlatform ? activePlatform.name : "Langsung",
+        externalRef: orderPayload.externalRef || "",
+        commissionPct: activePlatform?.commissionPct ?? 0,
+        shiftId: activeShift ? activeShift.id : null,
+        cancelReason: null,
+        cancelledByName: null,
+        cancelledAt: null,
+        createdAt: queued.createdAt,
+        items: cartEntries.map((entry, idx) => {
+          const unitPrice = getMenuChannelPrice(
+            entry.menu,
+            channel,
+            activeMarkupPct
+          );
+          return {
+            id: -(idx + 1),
+            orderId: -Date.now(),
+            menuId: entry.menu.id,
+            menuName: entry.menu.name,
+            category: entry.menu.category,
+            price: unitPrice,
+            quantity: entry.quantity,
+            subtotal: unitPrice * entry.quantity,
+            notes: formatItemNoteText(itemNotes[entry.menu.id]) || undefined,
+          };
+        }),
+      };
+
+      resetDraftState();
+      setReceiptOrder(localOrder);
+      setReceiptIsNew(true);
+      showToast(
+        "success",
+        `Offline: ${queued.tempOrderNumber} disimpan di perangkat (otomatis sync saat online)`
+      );
+    }
+
     try {
-      const trimmedName = customerName.trim();
-      const trimmedTable = tableNumber.trim();
-      const resolvedCustomerName =
-        !isPlatformOrder && diningMode === "dine_in" && trimmedTable
-          ? trimmedName
-            ? `Meja ${trimmedTable} · ${trimmedName}`
-            : `Meja ${trimmedTable}`
-          : trimmedName;
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        setIsOnline(false);
+        await saveLocallyOffline();
+        return;
+      }
 
       const res = await fetch("/api/orders", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          customerName: resolvedCustomerName,
-          paymentMethod: isPlatformOrder ? "platform" : paymentMethod,
-          amountPaid: effectivePaid,
-          notes: composeOrderNotes(),
-          channel: isPlatformOrder ? channel : "direct",
-          externalRef: isPlatformOrder ? externalRef.trim() : "",
-          items: cartEntries.map((entry) => ({
-            menuId: entry.menu.id,
-            quantity: entry.quantity,
-            notes: formatItemNoteText(itemNotes[entry.menu.id]) || undefined,
-          })),
-        }),
+        body: JSON.stringify(orderPayload),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -714,7 +869,8 @@ export function PosClient({
       setReceiptIsNew(true);
       await refreshData();
     } catch {
-      showToast("error", "Koneksi gagal, silakan coba simpan lagi");
+      setIsOnline(false);
+      await saveLocallyOffline();
     } finally {
       setSubmitting(false);
     }
@@ -801,6 +957,26 @@ export function PosClient({
     >
       {/* Top Navbar */}
       <DemoBanner />
+      {!isOnline && (
+        <div
+          role="status"
+          className="w-full bg-amber-50 border-b border-amber-200 text-amber-950 px-4 sm:px-6 py-2"
+        >
+          <div className="max-w-[1600px] mx-auto flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="inline-flex items-center gap-2">
+              <WifiOff className="w-4 h-4 shrink-0 text-amber-700" aria-hidden="true" />
+              <span>
+                <strong>Mode Offline:</strong> Tidak ada koneksi internet. Pesanan tetap bisa dicatat &amp; cetak struk, lalu otomatis terkirim saat internet kembali.
+              </span>
+            </span>
+            {pendingOfflineCount > 0 && (
+              <span className="font-mono font-bold text-amber-900">
+                {pendingOfflineCount} menunggu sync
+              </span>
+            )}
+          </div>
+        </div>
+      )}
       {staleShift && activeShift && (
         <div
           role="alert"
@@ -943,6 +1119,50 @@ export function PosClient({
 
           {/* Right Actions */}
           <div className="flex items-center gap-2 shrink-0">
+            {/* Online / Offline & Sync Status Indicator */}
+            {!isOnline ? (
+              <span
+                title="Tidak ada koneksi internet — pesanan disimpan di perangkat"
+                className="min-h-[36px] inline-flex items-center gap-1.5 rounded-full bg-amber-100 border border-amber-300 text-amber-900 text-xs font-bold px-2.5 py-1 whitespace-nowrap"
+              >
+                <WifiOff className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>Offline</span>
+                {pendingOfflineCount > 0 && (
+                  <span className="font-mono tabular-nums">
+                    ({pendingOfflineCount})
+                  </span>
+                )}
+              </span>
+            ) : pendingOfflineCount > 0 ? (
+              <button
+                type="button"
+                disabled={syncingOffline}
+                onClick={() => syncOfflineOrders(false)}
+                title="Klik untuk menyinkronkan pesanan offline ke server"
+                className="min-h-[36px] inline-flex items-center gap-1.5 rounded-full bg-blue-100 hover:bg-blue-200 border border-blue-300 text-blue-900 text-xs font-bold px-2.5 py-1 transition cursor-pointer whitespace-nowrap"
+              >
+                <CloudUpload
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    syncingOffline ? "animate-pulse" : ""
+                  }`}
+                  aria-hidden="true"
+                />
+                <span>
+                  {syncingOffline
+                    ? "Sync..."
+                    : `Sync (${pendingOfflineCount})`}
+                </span>
+              </button>
+            ) : (
+              <span
+                title="Terhubung ke server"
+                className="min-h-[36px] inline-flex items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold px-2.5 py-1 whitespace-nowrap"
+              >
+                <Wifi className="w-3.5 h-3.5 shrink-0 text-emerald-600" aria-hidden="true" />
+                <span className="hidden sm:inline">Online</span>
+              </span>
+            )}
+
             <button
               type="button"
               onClick={refreshData}

@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Analytics } from "@vercel/analytics/next";
 import { getDb } from "@/lib/db";
+import { PwaRegister } from "@/components/PwaRegister";
 import "./globals.css";
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -38,6 +39,7 @@ export default function RootLayout({
   return (
     <html lang="id">
       <body className="min-h-screen bg-[#F8FAFC] text-slate-900 antialiased">
+        <PwaRegister />
         {children}
         {isVercelProduction && <Analytics />}
       </body>
