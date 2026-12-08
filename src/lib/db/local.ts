@@ -178,7 +178,7 @@ function buildInitialData(): LocalStoreData {
 }
 
 export class LocalJsonDatabase implements DatabaseAdapter {
-  readonly adapterVersion = 16;
+  readonly adapterVersion = 17;
   private writeQueue: Promise<unknown> = Promise.resolve();
   private rateLimits = new Map<string, { count: number; resetAt: number }>();
 
@@ -1254,6 +1254,7 @@ export class LocalJsonDatabase implements DatabaseAdapter {
       enableShift: data.settings.enableShift !== false,
       enableStock: data.settings.enableStock !== false,
       enableOjol: data.settings.enableOjol !== false,
+      enableKitchenTicket: Boolean(data.settings.enableKitchenTicket),
     };
   }
 
@@ -1315,6 +1316,10 @@ export class LocalJsonDatabase implements DatabaseAdapter {
           settings.enableOjol !== undefined
             ? Boolean(settings.enableOjol)
             : data.settings.enableOjol !== false,
+        enableKitchenTicket:
+          settings.enableKitchenTicket !== undefined
+            ? Boolean(settings.enableKitchenTicket)
+            : Boolean(data.settings.enableKitchenTicket),
       };
       return { ...data.settings };
     });

@@ -860,6 +860,32 @@ export function UsersSettingsSection({
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-700"
                   />
                 </div>
+
+                <div className="sm:col-span-2 pt-2 border-t border-slate-100">
+                  <label className="flex items-start justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 cursor-pointer hover:border-slate-300 transition">
+                    <div className="min-w-0">
+                      <div className="text-sm font-bold text-slate-900">
+                        Cetak Tiket Dapur (Captain Order)
+                      </div>
+                      <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
+                        Saat kasir mencetak struk transaksi baru, otomatis cetak 2 bagian
+                        dari 1 printer termal: Struk Pelanggan + batas sobek + Tiket Dapur
+                        (tanpa harga, fokus item &amp; catatan masak).
+                      </p>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(settings.enableKitchenTicket)}
+                      onChange={(e) =>
+                        setSettings({
+                          ...settings,
+                          enableKitchenTicket: e.target.checked,
+                        })
+                      }
+                      className="mt-1 h-4 w-4 rounded border-slate-300 text-blue-700 focus:ring-blue-600 shrink-0 cursor-pointer"
+                    />
+                  </label>
+                </div>
               </div>
             </div>
 
@@ -956,6 +982,39 @@ export function UsersSettingsSection({
                   <div className="pt-2.5 text-center text-[10px] text-slate-600">
                     {settings.receiptFooter || "Terima kasih!"}
                   </div>
+
+                  {settings.enableKitchenTicket && (
+                    <>
+                      <div className="my-3 flex items-center gap-1.5 text-[9px] text-slate-500">
+                        <div className="flex-1 border-t border-dashed border-slate-400" />
+                        <span className="font-bold tracking-wider">✂ POTONG</span>
+                        <div className="flex-1 border-t border-dashed border-slate-400" />
+                      </div>
+
+                      <div className="text-center pb-2 border-b border-dashed border-slate-300">
+                        <div className="inline-block border border-slate-900 px-2 py-0.5 font-bold text-[11px] tracking-widest">
+                          TIKET DAPUR
+                        </div>
+                        <div className="mt-1.5 flex justify-between text-[10px]">
+                          <span className="font-bold">ORD-261203-001</span>
+                          <span className="text-slate-600">12:30 WIB</span>
+                        </div>
+                        <div className="mt-1 rounded bg-slate-900 text-white py-0.5 px-1.5 font-bold text-[10px]">
+                          MEJA 3
+                        </div>
+                      </div>
+
+                      <div className="pt-2 space-y-1.5 text-[11px]">
+                        <div>
+                          <div className="font-bold">2× Ayam Bakar (Paha)</div>
+                          <div className="text-[10px] text-slate-700 pl-3 font-semibold">
+                            * Pedas
+                          </div>
+                        </div>
+                        <div className="font-bold">2× Es Teh Manis</div>
+                      </div>
+                    </>
+                  )}
                 </div>
               </div>
             </div>

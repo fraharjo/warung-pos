@@ -28,6 +28,7 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   enableShift: true,
   enableStock: true,
   enableOjol: true,
+  enableKitchenTicket: false,
 };
 
 export const DEFAULT_MENUS: Array<{

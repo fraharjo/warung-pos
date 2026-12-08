@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import { formatDateTimeWIB, formatRupiah, getTodayWIB } from "@/lib/format";
 import { paymentLabel } from "@/lib/channels";
-import type { Order, StoreSettings } from "@/lib/types";
+import type { Menu, Order, StoreSettings } from "@/lib/types";
 import { ReceiptModal } from "../ReceiptModal";
 
 const PAGE_SIZE_OPTIONS = [10, 20, 50] as const;
@@ -27,12 +27,14 @@ const CANCEL_REASON_PRESETS = [
 
 interface OrdersSectionProps {
   initialOrders: Order[];
+  menus?: Menu[];
   settings: StoreSettings;
   onNotify: (type: "success" | "error", message: string) => void;
 }
 
 export function OrdersSection({
   initialOrders,
+  menus,
   settings,
   onNotify,
 }: OrdersSectionProps) {
@@ -691,6 +693,7 @@ export function OrdersSection({
       <ReceiptModal
         order={receiptOrder}
         settings={settings}
+        menus={menus}
         onClose={() => setReceiptOrder(null)}
       />
     </div>

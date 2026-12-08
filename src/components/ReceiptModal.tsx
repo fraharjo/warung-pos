@@ -1,12 +1,22 @@
 "use client";
 
-import { useCallback, useEffect, useId, useState } from "react";
-import { Printer, X, CheckCircle2, Ban, Banknote, QrCode } from "lucide-react";
-import { formatDateTimeWIB, formatRupiah } from "@/lib/format";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import {
+  Printer,
+  X,
+  CheckCircle2,
+  Ban,
+  Banknote,
+  QrCode,
+  UtensilsCrossed,
+} from "lucide-react";
+import { formatDateTimeWIB, formatRupiah, formatTimeWIB } from "@/lib/format";
 import { paymentLabel } from "@/lib/channels";
-import type { Order, StoreSettings } from "@/lib/types";
+import type { Menu, Order, StoreSettings } from "@/lib/types";
 
 type PaperWidth = 58 | 80;
+type PrintMode = "customer" | "kitchen" | "both";
+type PreviewTab = "customer" | "kitchen";
 const PAPER_WIDTH_STORAGE_KEY = "pos_receipt_paper_width";
 
 function escapeHtml(value: string): string {
@@ -18,16 +28,29 @@ function escapeHtml(value: string): string {
     .replace(/'/g, "&#39;");
 }
 
-function printThermalReceipt(
+function getBundleComponentLines(
+  menuId: number,
+  itemQty: number,
+  menuById: Map<number, Menu>
+): string[] {
+  const menu = menuById.get(menuId);
+  const bundleItems = menu?.bundleItems ?? [];
+  if (bundleItems.length === 0) return [];
+  const lines: string[] = [];
+  for (const bi of bundleItems) {
+    const comp = menuById.get(bi.menuId);
+    if (!comp) continue;
+    const totalQty = Math.max(1, bi.quantity) * Math.max(1, itemQty);
+    lines.push(totalQty > 1 ? `${totalQty}× ${comp.name}` : comp.name);
+  }
+  return lines;
+}
+
+function buildCustomerReceiptHtml(
   order: Order,
   settings: StoreSettings,
-  paperWidth: PaperWidth,
   isCopy: boolean
-) {
-  const fontSizePx = paperWidth === 58 ? 11 : 12;
-  const padX = paperWidth === 58 ? "2.5mm" : "4mm";
-  const padY = paperWidth === 58 ? "3mm" : "4mm";
-
+): string {
   const itemsHtml = order.items
     .map(
       (item) => `
@@ -42,13 +65,154 @@ function printThermalReceipt(
     )
     .join("");
 
+  return `
+    <div class="center">
+      <div class="store-name">${escapeHtml(settings.storeName)}</div>
+      ${settings.storeAddress ? `<div class="muted">${escapeHtml(settings.storeAddress)}</div>` : ""}
+      ${settings.storePhone ? `<div class="muted">Telp: ${escapeHtml(settings.storePhone)}</div>` : ""}
+      ${isCopy ? `<div class="copy-badge">*** SALINAN ***</div>` : ""}
+    </div>
+
+    <div class="divider"></div>
+
+    <div class="meta">
+      <div class="row"><span>No Order</span><span class="bold">${escapeHtml(order.orderNumber)}</span></div>
+      <div class="row"><span>Waktu</span><span>${escapeHtml(formatDateTimeWIB(order.createdAt))}</span></div>
+      <div class="row"><span>Kasir</span><span>${escapeHtml(order.cashierName)}</span></div>
+      <div class="row"><span>Pelanggan</span><span class="bold">${escapeHtml(order.customerName)}</span></div>
+      ${order.paymentMethod === "platform" ? `<div class="row"><span>Sumber</span><span class="bold">${escapeHtml(order.channelName)}</span></div>` : ""}
+      ${order.paymentMethod === "platform" && order.externalRef ? `<div class="row"><span>No Ref</span><span>${escapeHtml(order.externalRef)}</span></div>` : ""}
+      ${order.status === "cancelled" ? `<div class="cancelled">*** DIBATALKAN ***</div>` : ""}
+    </div>
+
+    <div class="divider"></div>
+
+    <div>${itemsHtml}</div>
+
+    <div class="divider"></div>
+
+    <div class="meta">
+      <div class="row total-row"><span>TOTAL</span><span>${escapeHtml(formatRupiah(order.totalAmount))}</span></div>
+      <div class="row"><span>Bayar (${escapeHtml(paymentLabel(order))})</span><span>${escapeHtml(formatRupiah(order.amountPaid))}</span></div>
+      ${
+        order.paymentMethod === "cash"
+          ? `<div class="row bold"><span>Kembali</span><span>${escapeHtml(formatRupiah(order.changeAmount))}</span></div>`
+          : ""
+      }
+    </div>
+
+    ${
+      order.notes
+        ? `<div class="divider"></div><div class="notes">Catatan: ${escapeHtml(order.notes)}</div>`
+        : ""
+    }
+
+    <div class="divider"></div>
+    <div class="footer">${escapeHtml(settings.receiptFooter || "Terima kasih!")}</div>
+  `;
+}
+
+function buildKitchenTicketHtml(
+  order: Order,
+  isCopy: boolean,
+  menuById: Map<number, Menu>
+): string {
+  const channelBadge =
+    order.paymentMethod === "platform"
+      ? `${order.channelName}${order.externalRef ? ` · ${order.externalRef}` : ""}`
+      : order.customerName;
+
+  const itemsHtml = order.items
+    .map((item) => {
+      const compLines = getBundleComponentLines(
+        item.menuId,
+        item.quantity,
+        menuById
+      );
+      const compHtml =
+        compLines.length > 0
+          ? `<div class="kitchen-bundle">${compLines
+              .map((line) => `<div>- ${escapeHtml(line)}</div>`)
+              .join("")}</div>`
+          : "";
+      const noteHtml = item.notes
+        ? `<div class="kitchen-note">* ${escapeHtml(item.notes)}</div>`
+        : "";
+      return `
+      <div class="kitchen-item">
+        <div class="kitchen-item-title">${item.quantity}x ${escapeHtml(item.menuName)}</div>
+        ${compHtml}
+        ${noteHtml}
+      </div>`;
+    })
+    .join("");
+
+  return `
+    <div class="center">
+      <div class="kitchen-header">TIKET DAPUR</div>
+      ${isCopy ? `<div class="copy-badge">*** SALINAN ***</div>` : ""}
+      ${order.status === "cancelled" ? `<div class="cancelled">*** DIBATALKAN ***</div>` : ""}
+    </div>
+
+    <div class="divider"></div>
+
+    <div class="meta">
+      <div class="row">
+        <span class="bold">${escapeHtml(order.orderNumber)}</span>
+        <span>${escapeHtml(formatTimeWIB(order.createdAt))} WIB</span>
+      </div>
+      <div class="kitchen-target">${escapeHtml(channelBadge)}</div>
+      ${
+        order.paymentMethod === "platform" && order.customerName
+          ? `<div class="row"><span>Pelanggan</span><span class="bold">${escapeHtml(order.customerName)}</span></div>`
+          : ""
+      }
+      <div class="row"><span>Kasir</span><span>${escapeHtml(order.cashierName)}</span></div>
+    </div>
+
+    <div class="divider"></div>
+
+    <div>${itemsHtml}</div>
+
+    ${
+      order.notes
+        ? `<div class="divider"></div><div class="kitchen-global-note"><span class="bold">CATATAN ORDER:</span><br/>${escapeHtml(order.notes)}</div>`
+        : ""
+    }
+
+    <div class="divider"></div>
+    <div class="footer muted">Total ${order.items.reduce((sum, it) => sum + it.quantity, 0)} item</div>
+  `;
+}
+
+function printThermalReceipt(
+  order: Order,
+  settings: StoreSettings,
+  paperWidth: PaperWidth,
+  isCopy: boolean,
+  mode: PrintMode = "customer",
+  menuById: Map<number, Menu> = new Map()
+) {
+  const fontSizePx = paperWidth === 58 ? 11 : 12;
+  const padX = paperWidth === 58 ? "2.5mm" : "4mm";
+  const padY = paperWidth === 58 ? "3mm" : "4mm";
+
+  const bodyContent =
+    mode === "both"
+      ? `${buildCustomerReceiptHtml(order, settings, isCopy)}
+         <div class="cut-separator"><span>- - - POTONG DI SINI - - -</span></div>
+         ${buildKitchenTicketHtml(order, isCopy, menuById)}`
+      : mode === "kitchen"
+      ? buildKitchenTicketHtml(order, isCopy, menuById)
+      : buildCustomerReceiptHtml(order, settings, isCopy);
+
   const html = `<!doctype html>
 <html lang="id">
 <head>
 <meta charset="utf-8" />
-<title>Struk ${escapeHtml(order.orderNumber)}</title>
+<title>${mode === "kitchen" ? "Tiket Dapur" : "Struk"} ${escapeHtml(order.orderNumber)}</title>
 <style id="page-size-style">
-  @page { size: ${paperWidth}mm 160mm; margin: 0; }
+  @page { size: ${paperWidth}mm 200mm; margin: 0; }
 </style>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -113,53 +277,63 @@ function printThermalReceipt(
   }
   .notes { font-size: ${paperWidth === 58 ? 10 : 11}px; word-break: break-word; }
   .footer { margin-top: 6px; text-align: center; font-size: ${paperWidth === 58 ? 10 : 11}px; }
+  .cut-separator {
+    margin: 14px 0;
+    padding: 8px 0;
+    border-top: 1px dashed #000000;
+    border-bottom: 1px dashed #000000;
+    text-align: center;
+    font-size: ${paperWidth === 58 ? 9 : 10}px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+  }
+  .kitchen-header {
+    display: inline-block;
+    border: 2px solid #000000;
+    padding: 2px 8px;
+    font-size: ${paperWidth === 58 ? 13 : 15}px;
+    font-weight: 700;
+    letter-spacing: 0.1em;
+  }
+  .kitchen-target {
+    margin-top: 4px;
+    padding: 4px 6px;
+    background: #000000;
+    color: #ffffff;
+    text-align: center;
+    font-size: ${paperWidth === 58 ? 12 : 13}px;
+    font-weight: 700;
+    word-break: break-word;
+  }
+  .kitchen-item { margin-bottom: 7px; }
+  .kitchen-item:last-child { margin-bottom: 0; }
+  .kitchen-item-title {
+    font-size: ${paperWidth === 58 ? 13 : 14}px;
+    font-weight: 700;
+    word-break: break-word;
+    overflow-wrap: anywhere;
+  }
+  .kitchen-bundle {
+    padding-left: 10px;
+    margin-top: 2px;
+    font-size: ${paperWidth === 58 ? 10 : 11}px;
+  }
+  .kitchen-note {
+    padding-left: 10px;
+    margin-top: 2px;
+    font-size: ${paperWidth === 58 ? 11 : 12}px;
+    font-weight: 700;
+    word-break: break-word;
+  }
+  .kitchen-global-note {
+    font-size: ${paperWidth === 58 ? 11 : 12}px;
+    word-break: break-word;
+  }
 </style>
 </head>
 <body>
   <div class="receipt" id="thermal-root">
-    <div class="center">
-      <div class="store-name">${escapeHtml(settings.storeName)}</div>
-      ${settings.storeAddress ? `<div class="muted">${escapeHtml(settings.storeAddress)}</div>` : ""}
-      ${settings.storePhone ? `<div class="muted">Telp: ${escapeHtml(settings.storePhone)}</div>` : ""}
-      ${isCopy ? `<div class="copy-badge">*** SALINAN ***</div>` : ""}
-    </div>
-
-    <div class="divider"></div>
-
-    <div class="meta">
-      <div class="row"><span>No Order</span><span class="bold">${escapeHtml(order.orderNumber)}</span></div>
-      <div class="row"><span>Waktu</span><span>${escapeHtml(formatDateTimeWIB(order.createdAt))}</span></div>
-      <div class="row"><span>Kasir</span><span>${escapeHtml(order.cashierName)}</span></div>
-      <div class="row"><span>Pelanggan</span><span class="bold">${escapeHtml(order.customerName)}</span></div>
-      ${order.paymentMethod === "platform" ? `<div class="row"><span>Sumber</span><span class="bold">${escapeHtml(order.channelName)}</span></div>` : ""}
-      ${order.paymentMethod === "platform" && order.externalRef ? `<div class="row"><span>No Ref</span><span>${escapeHtml(order.externalRef)}</span></div>` : ""}
-      ${order.status === "cancelled" ? `<div class="cancelled">*** DIBATALKAN ***</div>` : ""}
-    </div>
-
-    <div class="divider"></div>
-
-    <div>${itemsHtml}</div>
-
-    <div class="divider"></div>
-
-    <div class="meta">
-      <div class="row total-row"><span>TOTAL</span><span>${escapeHtml(formatRupiah(order.totalAmount))}</span></div>
-      <div class="row"><span>Bayar (${escapeHtml(paymentLabel(order))})</span><span>${escapeHtml(formatRupiah(order.amountPaid))}</span></div>
-      ${
-        order.paymentMethod === "cash"
-          ? `<div class="row bold"><span>Kembali</span><span>${escapeHtml(formatRupiah(order.changeAmount))}</span></div>`
-          : ""
-      }
-    </div>
-
-    ${
-      order.notes
-        ? `<div class="divider"></div><div class="notes">Catatan: ${escapeHtml(order.notes)}</div>`
-        : ""
-    }
-
-    <div class="divider"></div>
-    <div class="footer">${escapeHtml(settings.receiptFooter || "Terima kasih!")}</div>
+    ${bodyContent}
   </div>
 </body>
 </html>`;
@@ -216,6 +390,7 @@ function printThermalReceipt(
 interface ReceiptModalProps {
   order: Order | null;
   settings: StoreSettings;
+  menus?: Menu[];
   isNewOrder?: boolean;
   onClose: () => void;
 }
@@ -223,15 +398,29 @@ interface ReceiptModalProps {
 export function ReceiptModal({
   order,
   settings,
+  menus,
   isNewOrder = false,
   onClose,
 }: ReceiptModalProps) {
   const titleId = useId();
+  const kitchenEnabled = Boolean(settings.enableKitchenTicket);
+  const [previewTab, setPreviewTab] = useState<PreviewTab>("customer");
   const [paperWidth, setPaperWidth] = useState<PaperWidth>(() => {
     if (typeof window === "undefined") return 58;
     const saved = window.localStorage.getItem(PAPER_WIDTH_STORAGE_KEY);
     return saved === "80" ? 80 : 58;
   });
+
+  const menuById = useMemo(
+    () => new Map((menus ?? []).map((m) => [m.id, m])),
+    [menus]
+  );
+
+  useEffect(() => {
+    if (order) {
+      setPreviewTab("customer");
+    }
+  }, [order]);
 
   function handlePaperWidthChange(width: PaperWidth) {
     setPaperWidth(width);
@@ -244,8 +433,22 @@ export function ReceiptModal({
 
   const handlePrint = useCallback(() => {
     if (!order) return;
-    printThermalReceipt(order, settings, paperWidth, !isNewOrder);
-  }, [order, settings, paperWidth, isNewOrder]);
+    const mode: PrintMode =
+      kitchenEnabled && isNewOrder ? "both" : "customer";
+    printThermalReceipt(order, settings, paperWidth, !isNewOrder, mode, menuById);
+  }, [order, settings, paperWidth, isNewOrder, kitchenEnabled, menuById]);
+
+  const handlePrintKitchen = useCallback(() => {
+    if (!order) return;
+    printThermalReceipt(
+      order,
+      settings,
+      paperWidth,
+      !isNewOrder,
+      "kitchen",
+      menuById
+    );
+  }, [order, settings, paperWidth, isNewOrder, menuById]);
 
   useEffect(() => {
     if (!order) return;
@@ -378,9 +581,44 @@ export function ReceiptModal({
         {/* Printable Thermal Receipt Preview */}
         <div className="flex-1 min-h-0 p-4 sm:p-5 bg-slate-50 overflow-y-auto space-y-3">
           <div className="flex items-center justify-between gap-2 text-xs">
-            <span className="font-semibold text-slate-600">
-              Ukuran Kertas Termal
-            </span>
+            {kitchenEnabled ? (
+              <div
+                role="tablist"
+                aria-label="Pilih tampilan struk"
+                className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={previewTab === "customer"}
+                  onClick={() => setPreviewTab("customer")}
+                  className={`px-2.5 py-1 rounded-md text-xs font-semibold transition cursor-pointer ${
+                    previewTab === "customer"
+                      ? "bg-slate-900 text-white"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  Struk
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={previewTab === "kitchen"}
+                  onClick={() => setPreviewTab("kitchen")}
+                  className={`px-2.5 py-1 rounded-md text-xs font-semibold transition cursor-pointer ${
+                    previewTab === "kitchen"
+                      ? "bg-slate-900 text-white"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  Tiket Dapur
+                </button>
+              </div>
+            ) : (
+              <span className="font-semibold text-slate-600">
+                Ukuran Kertas Termal
+              </span>
+            )}
             <div
               role="group"
               aria-label="Pilih ukuran kertas termal"
@@ -403,12 +641,101 @@ export function ReceiptModal({
             </div>
           </div>
 
-          <div
-            id="receipt-printable"
-            className={`mx-auto bg-white border border-dashed border-slate-300 rounded-lg p-4 font-mono text-xs text-slate-900 transition-all ${
-              paperWidth === 58 ? "max-w-[270px]" : "max-w-[350px]"
-            }`}
-          >
+          {kitchenEnabled && previewTab === "kitchen" ? (
+            <div
+              className={`mx-auto bg-white border border-dashed border-slate-300 rounded-lg p-4 font-mono text-xs text-slate-900 transition-all ${
+                paperWidth === 58 ? "max-w-[270px]" : "max-w-[350px]"
+              }`}
+            >
+              <div className="text-center pb-2.5 border-b border-dashed border-slate-300">
+                <div className="inline-block border-2 border-slate-900 px-2.5 py-0.5 font-bold text-sm tracking-widest text-slate-900">
+                  TIKET DAPUR
+                </div>
+                {!isNewOrder && (
+                  <div className="mt-2 inline-block px-2.5 py-0.5 rounded border border-dashed border-slate-500 text-[11px] font-bold tracking-widest text-slate-800">
+                    *** SALINAN ***
+                  </div>
+                )}
+                {order.status === "cancelled" && (
+                  <div className="text-center font-bold text-red-700 border border-red-400 rounded py-0.5 mt-2">
+                    *** DIBATALKAN ***
+                  </div>
+                )}
+              </div>
+
+              <div className="py-2.5 border-b border-dashed border-slate-300 space-y-1.5 text-[11px]">
+                <div className="flex justify-between gap-2">
+                  <span className="font-bold text-slate-900">
+                    {order.orderNumber}
+                  </span>
+                  <span>{formatTimeWIB(order.createdAt)} WIB</span>
+                </div>
+                <div className="rounded bg-slate-900 text-white text-center font-bold py-1 px-2 text-xs">
+                  {order.paymentMethod === "platform"
+                    ? `${order.channelName}${order.externalRef ? ` · ${order.externalRef}` : ""}`
+                    : order.customerName}
+                </div>
+                {order.paymentMethod === "platform" && order.customerName && (
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-600">Pelanggan</span>
+                    <span className="font-semibold text-slate-900">
+                      {order.customerName}
+                    </span>
+                  </div>
+                )}
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-600">Kasir</span>
+                  <span>{order.cashierName}</span>
+                </div>
+              </div>
+
+              <div className="py-2.5 border-b border-dashed border-slate-300 space-y-2.5">
+                {order.items.map((item) => {
+                  const compLines = getBundleComponentLines(
+                    item.menuId,
+                    item.quantity,
+                    menuById
+                  );
+                  return (
+                    <div key={item.id}>
+                      <div className="font-bold text-sm text-slate-900 leading-snug">
+                        {item.quantity}× {item.menuName}
+                      </div>
+                      {compLines.length > 0 && (
+                        <div className="pl-3 mt-0.5 space-y-0.5 text-[11px] text-slate-700">
+                          {compLines.map((line, i) => (
+                            <div key={i}>- {line}</div>
+                          ))}
+                        </div>
+                      )}
+                      {item.notes && (
+                        <div className="pl-3 mt-0.5 text-xs font-bold text-slate-900">
+                          * {item.notes}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {order.notes && (
+                <div className="py-2 border-b border-dashed border-slate-300 text-xs">
+                  <div className="font-bold text-slate-900">CATATAN ORDER:</div>
+                  <div className="text-slate-900">{order.notes}</div>
+                </div>
+              )}
+
+              <div className="pt-2.5 text-center text-[11px] text-slate-600">
+                Total {order.items.reduce((sum, it) => sum + it.quantity, 0)} item
+              </div>
+            </div>
+          ) : (
+            <div
+              id="receipt-printable"
+              className={`mx-auto bg-white border border-dashed border-slate-300 rounded-lg p-4 font-mono text-xs text-slate-900 transition-all ${
+                paperWidth === 58 ? "max-w-[270px]" : "max-w-[350px]"
+              }`}
+            >
             {/* Store Header */}
             <div className="text-center pb-3 border-b border-dashed border-slate-300">
               <div className="font-bold text-sm uppercase tracking-wide text-slate-900">
@@ -532,18 +859,38 @@ export function ReceiptModal({
               {settings.receiptFooter || "Terima kasih!"}
             </div>
           </div>
+          )}
         </div>
 
         {/* Action Buttons — minimum 44px touch targets */}
-        <div className="shrink-0 p-4 bg-white border-t border-slate-200 flex gap-2.5">
+        <div className="shrink-0 p-4 bg-white border-t border-slate-200 flex flex-wrap gap-2">
           <button
             type="button"
             onClick={handlePrint}
-            className="flex-1 min-h-[44px] flex items-center justify-center gap-2 rounded-lg bg-blue-700 hover:bg-blue-800 active:bg-blue-900 text-white font-semibold py-2.5 px-4 text-sm transition cursor-pointer"
+            className="flex-1 min-h-[44px] flex items-center justify-center gap-2 rounded-lg bg-blue-700 hover:bg-blue-800 active:bg-blue-900 text-white font-semibold py-2.5 px-4 text-sm transition cursor-pointer whitespace-nowrap"
           >
-            <Printer className="w-4 h-4" aria-hidden="true" />
-            <span>Cetak Struk (P)</span>
+            <Printer className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>
+              {kitchenEnabled && isNewOrder
+                ? "Cetak Struk + Dapur (P)"
+                : "Cetak Struk (P)"}
+            </span>
           </button>
+          {kitchenEnabled && (
+            <button
+              type="button"
+              onClick={handlePrintKitchen}
+              title={
+                isNewOrder
+                  ? "Cetak Tiket Dapur saja"
+                  : "Cetak ulang Tiket Dapur (dengan tanda SALINAN)"
+              }
+              className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 font-semibold py-2.5 px-3.5 text-sm transition cursor-pointer whitespace-nowrap"
+            >
+              <UtensilsCrossed className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>Dapur</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onClose}

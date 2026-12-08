@@ -2461,6 +2461,7 @@ export function PosClient({
       <ReceiptModal
         order={receiptOrder}
         settings={settings}
+        menus={menus}
         isNewOrder={receiptIsNew}
         onClose={() => setReceiptOrder(null)}
       />

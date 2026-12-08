@@ -262,6 +262,7 @@ export function AdminClient({
         {effectiveTab === "orders" && (
           <OrdersSection
             initialOrders={initialOrders}
+            menus={initialMenus}
             settings={settings}
             onNotify={showToast}
           />

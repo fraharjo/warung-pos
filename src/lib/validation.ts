@@ -584,6 +584,9 @@ export function validateUpdateSettingsInput(
   if (body.enableOjol !== undefined) {
     out.enableOjol = Boolean(body.enableOjol);
   }
+  if (body.enableKitchenTicket !== undefined) {
+    out.enableKitchenTicket = Boolean(body.enableKitchenTicket);
+  }
   return out;
 }
 

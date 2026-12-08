@@ -219,6 +219,7 @@ export interface StoreSettings {
   enableShift: boolean;
   enableStock: boolean;
   enableOjol: boolean;
+  enableKitchenTicket: boolean;
 }
 
 export interface MenuSalesSummary {
