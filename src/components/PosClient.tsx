@@ -261,6 +261,19 @@ export function PosClient({
     }
     return { tracked: menu.trackStock, stock: menu.stock };
   }
+
+  function formatBundleSummary(menu: Menu): string | null {
+    const items = menu.bundleItems ?? [];
+    if (items.length === 0) return null;
+    const parts = items
+      .map((bi) => {
+        const comp = menuById.get(bi.menuId);
+        if (!comp) return null;
+        return bi.quantity > 1 ? `${bi.quantity}× ${comp.name}` : comp.name;
+      })
+      .filter((part): part is string => Boolean(part));
+    return parts.length > 0 ? parts.join(" + ") : null;
+  }
   const [channel, setChannel] = useState<string>("direct");
   const [externalRef, setExternalRef] = useState("");
   const [cashInput, setCashInput] = useState("");
@@ -1446,6 +1459,7 @@ export function PosClient({
                   const atMaxStock = eff.tracked && qtyInCart >= eff.stock;
                   const tag = getMenuTag(menu, categoryMap);
                   const hasPhoto = Boolean(menu.imageUrl);
+                  const bundleSummary = formatBundleSummary(menu);
                   const displayPrice = getMenuChannelPrice(
                     menu,
                     channel,
@@ -1528,6 +1542,17 @@ export function PosClient({
                         >
                           {menu.name}
                         </h2>
+
+                        {bundleSummary && (
+                          <p
+                            title={bundleSummary}
+                            className={`text-[11px] leading-snug mt-1 line-clamp-2 ${
+                              hasPhoto ? "text-slate-200/90" : "text-slate-500"
+                            }`}
+                          >
+                            {bundleSummary}
+                          </p>
+                        )}
 
                         {menu.trackStock && !outOfStock && remaining !== null && (
                           <p
@@ -1838,6 +1863,7 @@ export function PosClient({
                     CATEGORY_LABELS[menu.category] ||
                     menu.category
                   ).toUpperCase();
+                  const bundleSummary = formatBundleSummary(menu);
 
                   return (
                     <div key={menu.id} className="py-3.5 space-y-2">
@@ -1849,6 +1875,11 @@ export function PosClient({
                           <div className="font-bold text-sm text-slate-900 leading-snug">
                             {menu.name}
                           </div>
+                          {bundleSummary && (
+                            <div className="text-[11px] text-slate-500 leading-snug mt-0.5">
+                              {bundleSummary}
+                            </div>
+                          )}
                           <div className="text-xs text-slate-600 font-mono tabular-nums mt-0.5">
                             {formatRupiah(unitPrice)}
                             {quantity > 1 && (
