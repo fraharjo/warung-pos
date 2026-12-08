@@ -191,7 +191,8 @@ function printThermalReceipt(
   paperWidth: PaperWidth,
   isCopy: boolean,
   mode: PrintMode = "customer",
-  menuById: Map<number, Menu> = new Map()
+  menuById: Map<number, Menu> = new Map(),
+  onAfterPrint?: () => void
 ) {
   const fontSizePx = paperWidth === 58 ? 11 : 12;
   const padX = paperWidth === 58 ? "2.5mm" : "4mm";
@@ -361,7 +362,15 @@ function printThermalReceipt(
   doc.write(html);
   doc.close();
 
+  let afterPrintCalled = false;
+  const finish = () => {
+    if (afterPrintCalled) return;
+    afterPrintCalled = true;
+    onAfterPrint?.();
+  };
+
   const cleanup = () => {
+    finish();
     if (iframe.parentNode) {
       iframe.parentNode.removeChild(iframe);
     }
@@ -383,6 +392,7 @@ function printThermalReceipt(
     requestAnimationFrame(() => {
       win.focus();
       win.print();
+      setTimeout(finish, 300);
     });
   });
 }
@@ -405,6 +415,9 @@ export function ReceiptModal({
   const titleId = useId();
   const kitchenEnabled = Boolean(settings.enableKitchenTicket);
   const [previewTab, setPreviewTab] = useState<PreviewTab>("customer");
+  const [printStep, setPrintStep] = useState<
+    "idle" | "customer_done" | "all_done"
+  >("idle");
   const [paperWidth, setPaperWidth] = useState<PaperWidth>(() => {
     if (typeof window === "undefined") return 58;
     const saved = window.localStorage.getItem(PAPER_WIDTH_STORAGE_KEY);
@@ -419,6 +432,7 @@ export function ReceiptModal({
   useEffect(() => {
     if (order) {
       setPreviewTab("customer");
+      setPrintStep("idle");
     }
   }, [order]);
 
@@ -431,24 +445,57 @@ export function ReceiptModal({
     }
   }
 
-  const handlePrint = useCallback(() => {
-    if (!order) return;
-    const mode: PrintMode =
-      kitchenEnabled && isNewOrder ? "both" : "customer";
-    printThermalReceipt(order, settings, paperWidth, !isNewOrder, mode, menuById);
-  }, [order, settings, paperWidth, isNewOrder, kitchenEnabled, menuById]);
-
-  const handlePrintKitchen = useCallback(() => {
+  const handlePrintCustomer = useCallback(() => {
     if (!order) return;
     printThermalReceipt(
       order,
       settings,
       paperWidth,
       !isNewOrder,
-      "kitchen",
-      menuById
+      "customer",
+      menuById,
+      () => {
+        if (kitchenEnabled && isNewOrder) {
+          setPrintStep((prev) => (prev === "all_done" ? "all_done" : "customer_done"));
+          setPreviewTab("kitchen");
+        }
+      }
     );
-  }, [order, settings, paperWidth, isNewOrder, menuById]);
+  }, [order, settings, paperWidth, isNewOrder, kitchenEnabled, menuById]);
+
+  const handlePrintKitchen = useCallback(() => {
+    if (!order) return;
+    const isKitchenCopy = !isNewOrder || printStep === "all_done";
+    printThermalReceipt(
+      order,
+      settings,
+      paperWidth,
+      isKitchenCopy,
+      "kitchen",
+      menuById,
+      () => {
+        if (kitchenEnabled && isNewOrder) {
+          setPrintStep("all_done");
+        }
+      }
+    );
+  }, [order, settings, paperWidth, isNewOrder, kitchenEnabled, printStep, menuById]);
+
+  const handlePrint = useCallback(() => {
+    if (!order) return;
+    if (kitchenEnabled && isNewOrder && printStep === "customer_done") {
+      handlePrintKitchen();
+      return;
+    }
+    handlePrintCustomer();
+  }, [
+    order,
+    kitchenEnabled,
+    isNewOrder,
+    printStep,
+    handlePrintKitchen,
+    handlePrintCustomer,
+  ]);
 
   useEffect(() => {
     if (!order) return;
@@ -863,41 +910,105 @@ export function ReceiptModal({
         </div>
 
         {/* Action Buttons — minimum 44px touch targets */}
-        <div className="shrink-0 p-4 bg-white border-t border-slate-200 flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={handlePrint}
-            className="flex-1 min-h-[44px] flex items-center justify-center gap-2 rounded-lg bg-blue-700 hover:bg-blue-800 active:bg-blue-900 text-white font-semibold py-2.5 px-4 text-sm transition cursor-pointer whitespace-nowrap"
-          >
-            <Printer className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span>
-              {kitchenEnabled && isNewOrder
-                ? "Cetak Struk + Dapur (P)"
-                : "Cetak Struk (P)"}
-            </span>
-          </button>
-          {kitchenEnabled && (
+        <div className="shrink-0 p-4 bg-white border-t border-slate-200 space-y-2.5">
+          {kitchenEnabled && isNewOrder && printStep === "customer_done" && (
+            <div className="rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-950 flex items-center gap-2">
+              <UtensilsCrossed
+                className="w-4 h-4 text-amber-700 shrink-0"
+                aria-hidden="true"
+              />
+              <span>
+                <strong>Langkah 1 selesai!</strong> Sobek struk pelanggan di
+                printer, lalu klik tombol di bawah untuk cetak{" "}
+                <strong>Tiket Dapur</strong>.
+              </span>
+            </div>
+          )}
+
+          {kitchenEnabled && isNewOrder && printStep === "all_done" && (
+            <div className="rounded-lg bg-emerald-50 border border-emerald-200 px-3 py-2 text-xs text-emerald-900 flex items-center gap-2">
+              <CheckCircle2
+                className="w-4 h-4 text-emerald-700 shrink-0"
+                aria-hidden="true"
+              />
+              <span>Struk pelanggan &amp; Tiket Dapur sudah tercetak.</span>
+            </div>
+          )}
+
+          <div className="flex flex-wrap gap-2">
+            {kitchenEnabled && isNewOrder && printStep === "customer_done" ? (
+              <>
+                <button
+                  type="button"
+                  onClick={handlePrintKitchen}
+                  className="flex-1 min-h-[44px] flex items-center justify-center gap-2 rounded-lg bg-amber-600 hover:bg-amber-700 active:bg-amber-800 text-white font-semibold py-2.5 px-4 text-sm transition cursor-pointer whitespace-nowrap"
+                >
+                  <UtensilsCrossed
+                    className="w-4 h-4 shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span>Lanjut Cetak Dapur (2/2)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handlePrintCustomer}
+                  title="Cetak ulang struk pelanggan"
+                  className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 font-semibold py-2.5 px-3 text-xs transition cursor-pointer whitespace-nowrap"
+                >
+                  <Printer className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>Struk</span>
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={handlePrintCustomer}
+                  className={`flex-1 min-h-[44px] flex items-center justify-center gap-2 rounded-lg font-semibold py-2.5 px-4 text-sm transition cursor-pointer whitespace-nowrap ${
+                    kitchenEnabled && isNewOrder && printStep === "all_done"
+                      ? "border border-slate-300 bg-white hover:bg-slate-100 text-slate-800"
+                      : "bg-blue-700 hover:bg-blue-800 active:bg-blue-900 text-white"
+                  }`}
+                >
+                  <Printer className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>
+                    {kitchenEnabled && isNewOrder && printStep === "idle"
+                      ? "Cetak Struk (1/2)"
+                      : "Cetak Struk (P)"}
+                  </span>
+                </button>
+                {kitchenEnabled && (
+                  <button
+                    type="button"
+                    onClick={handlePrintKitchen}
+                    title={
+                      !isNewOrder || printStep === "all_done"
+                        ? "Cetak ulang Tiket Dapur (dengan tanda SALINAN)"
+                        : "Cetak Tiket Dapur saja"
+                    }
+                    className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 font-semibold py-2.5 px-3.5 text-sm transition cursor-pointer whitespace-nowrap"
+                  >
+                    <UtensilsCrossed
+                      className="w-4 h-4 shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span>Dapur</span>
+                  </button>
+                )}
+              </>
+            )}
             <button
               type="button"
-              onClick={handlePrintKitchen}
-              title={
-                isNewOrder
-                  ? "Cetak Tiket Dapur saja"
-                  : "Cetak ulang Tiket Dapur (dengan tanda SALINAN)"
-              }
-              className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 font-semibold py-2.5 px-3.5 text-sm transition cursor-pointer whitespace-nowrap"
+              onClick={onClose}
+              className={`min-h-[44px] rounded-lg font-semibold py-2.5 px-5 text-sm transition cursor-pointer whitespace-nowrap ${
+                kitchenEnabled && isNewOrder && printStep === "all_done"
+                  ? "bg-blue-700 hover:bg-blue-800 text-white"
+                  : "border border-slate-300 bg-white hover:bg-slate-100 text-slate-900"
+              }`}
             >
-              <UtensilsCrossed className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>Dapur</span>
+              {isNewOrder ? "Order Baru" : "Tutup"}
             </button>
-          )}
-          <button
-            type="button"
-            onClick={onClose}
-            className="min-h-[44px] rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-900 font-semibold py-2.5 px-5 text-sm transition cursor-pointer whitespace-nowrap"
-          >
-            {isNewOrder ? "Order Baru" : "Tutup"}
-          </button>
+          </div>
         </div>
       </div>
     </div>

@@ -868,9 +868,10 @@ export function UsersSettingsSection({
                         Cetak Tiket Dapur (Captain Order)
                       </div>
                       <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
-                        Saat kasir mencetak struk transaksi baru, otomatis cetak 2 bagian
-                        dari 1 printer termal: Struk Pelanggan + batas sobek + Tiket Dapur
-                        (tanpa harga, fokus item &amp; catatan masak).
+                        Mode cetak 2 langkah untuk 1 printer termal (58mm/80mm):
+                        cetak Struk Pelanggan dulu lalu berhenti biar mudah
+                        disobek, kemudian 1 klik lanjut cetak Tiket Dapur tanpa
+                        harga.
                       </p>
                     </div>
                     <input
