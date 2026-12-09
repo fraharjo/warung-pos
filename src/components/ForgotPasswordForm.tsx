@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   Mail,
@@ -16,6 +16,21 @@ export function ForgotPasswordForm({ appName }: { appName: string }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+  const [cooldownSec, setCooldownSec] = useState(0);
+
+  useEffect(() => {
+    if (cooldownSec <= 0) return;
+    const timer = setInterval(() => {
+      setCooldownSec((prev) => (prev > 1 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [cooldownSec]);
+
+  function formatCountdown(sec: number): string {
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -44,6 +59,7 @@ export function ForgotPasswordForm({ appName }: { appName: string }) {
           "Jika akun & email terdaftar, link reset password sudah dikirim."
       );
       setIdentifier("");
+      setCooldownSec(120);
     } catch {
       setError("Tidak dapat terhubung ke server. Periksa koneksi lalu coba lagi.");
     } finally {
@@ -124,15 +140,21 @@ export function ForgotPasswordForm({ appName }: { appName: string }) {
 
             <button
               type="submit"
-              disabled={loading}
+              disabled={loading || cooldownSec > 0}
               className={`w-full min-h-[46px] flex items-center justify-center gap-2 rounded-lg font-semibold py-3 px-4 text-sm transition ${
-                loading
+                loading || cooldownSec > 0
                   ? "bg-slate-200 text-slate-600 cursor-not-allowed"
                   : "bg-blue-700 hover:bg-blue-800 active:bg-blue-900 text-white cursor-pointer"
               }`}
             >
               <Send className="w-4 h-4" aria-hidden="true" />
-              <span>{loading ? "Mengirim..." : "Kirim Link Reset"}</span>
+              <span>
+                {loading
+                  ? "Mengirim..."
+                  : cooldownSec > 0
+                  ? `Tunggu ${formatCountdown(cooldownSec)} untuk kirim ulang`
+                  : "Kirim Link Reset"}
+              </span>
             </button>
           </form>
 

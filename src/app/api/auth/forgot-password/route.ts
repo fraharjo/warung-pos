@@ -13,6 +13,7 @@ import { enforceRateLimit, getClientIp, verifySameOrigin } from "@/lib/security"
 import { parseJsonBody } from "@/lib/validation";
 
 const WINDOW_15_MIN = 15 * 60 * 1000;
+const COOLDOWN_2_MIN = 2 * 60 * 1000;
 const TOKEN_TTL_MS = 15 * 60 * 1000;
 
 export async function POST(request: Request) {
@@ -26,7 +27,7 @@ export async function POST(request: Request) {
     const ip = getClientIp(request);
     await enforceRateLimit({
       key: `forgot:ip:${ip}`,
-      maxAttempts: 5,
+      maxAttempts: 3,
       windowMs: WINDOW_15_MIN,
       message:
         "Terlalu banyak permintaan reset password. Coba lagi dalam 15 menit.",
@@ -39,9 +40,24 @@ export async function POST(request: Request) {
       throw new AppError("Masukkan email atau username yang terdaftar", 400);
     }
 
+    await enforceRateLimit({
+      key: `forgot:id_cooldown:${identifier.toLowerCase()}`,
+      maxAttempts: 1,
+      windowMs: COOLDOWN_2_MIN,
+      message:
+        "Link reset baru saja dikirim. Cek inbox/Spam Anda atau tunggu 2 menit untuk kirim ulang.",
+    });
+
     const db = getDb();
     const user = await db.findUserByUsername(identifier);
     if (user && user.isActive !== false && user.email) {
+      await enforceRateLimit({
+        key: `forgot:uid_cooldown:${user.id}`,
+        maxAttempts: 1,
+        windowMs: COOLDOWN_2_MIN,
+        message:
+          "Link reset untuk akun ini baru saja dikirim. Tunggu 2 menit sebelum meminta link baru.",
+      });
       const rawToken = crypto.randomBytes(32).toString("hex");
       const tokenHash = crypto
         .createHash("sha256")
