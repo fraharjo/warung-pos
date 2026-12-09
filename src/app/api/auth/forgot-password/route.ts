@@ -68,11 +68,11 @@ export async function POST(request: Request) {
             <p style="margin: 0 0 20px; font-size: 14px; line-height: 1.6; color: #334155;">
               Klik tombol di bawah untuk membuat password baru. Link ini hanya berlaku selama <strong>15 menit</strong> dan hanya bisa dipakai 1 kali.
             </p>
-            <a href="${resetLink}" style="display: inline-block; background: #1d4ed8; color: #ffffff; text-decoration: none; font-weight: 600; font-size: 14px; padding: 12px 20px; border-radius: 8px;">
+            <a href="${resetLink}" target="_blank" rel="noopener noreferrer" style="display: inline-block; background: #1d4ed8; color: #ffffff; text-decoration: none; font-weight: 600; font-size: 14px; padding: 12px 20px; border-radius: 8px;">
               Buat Password Baru
             </a>
             <p style="margin: 20px 0 0; font-size: 12px; color: #64748b; word-break: break-all;">
-              Atau salin link ini ke browser: ${resetLink}
+              Atau buka link ini di tab baru: <a href="${resetLink}" target="_blank" rel="noopener noreferrer" style="color: #1d4ed8;">${resetLink}</a>
             </p>
             <p style="margin: 16px 0 0; font-size: 12px; color: #94a3b8;">
               Jika Anda tidak merasa meminta reset password, abaikan saja email ini.
