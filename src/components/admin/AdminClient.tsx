@@ -255,6 +255,7 @@ export function AdminClient({
             initialReport={initialReport}
             categories={categories}
             enableStock={settings.enableStock !== false}
+            defaultEmail={user.email}
             onNotify={showToast}
           />
         )}

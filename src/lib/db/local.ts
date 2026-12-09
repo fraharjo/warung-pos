@@ -113,6 +113,13 @@ interface LocalStoreData {
   shifts?: StoredShift[];
   cashMovements?: ShiftCashMovement[];
   shiftAdjustments?: ShiftAdjustment[];
+  passwordResetTokens?: Array<{
+    userId: number;
+    tokenHash: string;
+    expiresAt: string;
+    usedAt: string | null;
+    createdAt: string;
+  }>;
   settings: StoreSettings;
   settingsByStore?: Record<number, StoreSettings>;
 }
@@ -236,7 +243,7 @@ function buildInitialData(): LocalStoreData {
 }
 
 export class LocalJsonDatabase implements DatabaseAdapter {
-  readonly adapterVersion = 18;
+  readonly adapterVersion = 19;
   private writeQueue: Promise<unknown> = Promise.resolve();
   private rateLimits = new Map<string, { count: number; resetAt: number }>();
 
@@ -541,6 +548,60 @@ export class LocalJsonDatabase implements DatabaseAdapter {
   async findUserById(id: number): Promise<UserRecord | null> {
     const data = await this.readData();
     return data.users.find((u) => u.id === id) ?? null;
+  }
+
+  async createPasswordResetToken(
+    userId: number,
+    tokenHash: string,
+    expiresAtIso: string
+  ): Promise<void> {
+    return this.withLock((data) => {
+      const now = new Date().toISOString();
+      data.passwordResetTokens = data.passwordResetTokens ?? [];
+      for (const t of data.passwordResetTokens) {
+        if (t.userId === userId && !t.usedAt) {
+          t.usedAt = now;
+        }
+      }
+      data.passwordResetTokens.push({
+        userId,
+        tokenHash,
+        expiresAt: expiresAtIso,
+        usedAt: null,
+        createdAt: now,
+      });
+    });
+  }
+
+  async consumePasswordResetToken(
+    tokenHash: string,
+    newPassword: string
+  ): Promise<User> {
+    return this.withLock((data) => {
+      const tokens = data.passwordResetTokens ?? [];
+      const tok = tokens.find((t) => t.tokenHash === tokenHash);
+      if (!tok) {
+        throw new AppError("Link reset password tidak valid atau sudah kadaluarsa", 400);
+      }
+      if (tok.usedAt) {
+        throw new AppError("Link reset password ini sudah pernah digunakan", 400);
+      }
+      if (new Date(tok.expiresAt).getTime() < Date.now()) {
+        throw new AppError(
+          "Link reset password sudah kadaluarsa. Silakan minta link baru.",
+          400
+        );
+      }
+      const user = data.users.find((u) => u.id === tok.userId);
+      if (!user || user.isActive === false) {
+        throw new AppError("Akun tidak ditemukan atau sedang nonaktif", 400);
+      }
+      const now = new Date().toISOString();
+      user.passwordHash = hashPassword(newPassword);
+      user.passwordChangedAt = now;
+      tok.usedAt = now;
+      return stripPassword(user);
+    });
   }
 
   async checkRateLimit(

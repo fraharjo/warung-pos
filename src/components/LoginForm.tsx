@@ -175,12 +175,20 @@ export function LoginForm({ storeName, storeLogo }: LoginFormProps) {
             </div>
 
             <div>
-              <label
-                htmlFor="password"
-                className="block text-sm font-semibold text-slate-800 mb-1.5"
-              >
-                Password
-              </label>
+              <div className="flex items-center justify-between mb-1.5">
+                <label
+                  htmlFor="password"
+                  className="block text-sm font-semibold text-slate-800"
+                >
+                  Password
+                </label>
+                <Link
+                  href="/forgot-password"
+                  className="text-xs font-semibold text-blue-700 hover:text-blue-800 hover:underline"
+                >
+                  Lupa password?
+                </Link>
+              </div>
               <div className="relative">
                 <Lock
                   className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"

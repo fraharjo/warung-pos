@@ -204,7 +204,7 @@ function mapStoreRow(row: Record<string, unknown>): Store {
 }
 
 export class PostgresDatabase implements DatabaseAdapter {
-  readonly adapterVersion = 18;
+  readonly adapterVersion = 19;
   private pool: Pool;
   private initPromise: Promise<void> | null = null;
 
@@ -394,6 +394,16 @@ export class PostgresDatabase implements DatabaseAdapter {
           count INTEGER NOT NULL,
           reset_at TIMESTAMPTZ NOT NULL
         );
+
+        CREATE TABLE IF NOT EXISTS password_reset_tokens (
+          id SERIAL PRIMARY KEY,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          token_hash TEXT NOT NULL UNIQUE,
+          expires_at TIMESTAMPTZ NOT NULL,
+          used_at TIMESTAMPTZ,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+        CREATE INDEX IF NOT EXISTS idx_password_reset_tokens_user ON password_reset_tokens(user_id);
 
         -- Multi-Tenant Stores & Isolation
         CREATE TABLE IF NOT EXISTS stores (
@@ -753,6 +763,64 @@ export class PostgresDatabase implements DatabaseAdapter {
         ? new Date(String(row.password_changed_at)).toISOString()
         : null,
     };
+  }
+
+  async createPasswordResetToken(
+    userId: number,
+    tokenHash: string,
+    expiresAtIso: string
+  ): Promise<void> {
+    await this.withTx(async (client) => {
+      // Invalidate any previous unused tokens for this user
+      await client.query(
+        "UPDATE password_reset_tokens SET used_at = NOW() WHERE user_id = $1 AND used_at IS NULL",
+        [userId]
+      );
+      await client.query(
+        `INSERT INTO password_reset_tokens (user_id, token_hash, expires_at)
+         VALUES ($1, $2, $3)`,
+        [userId, tokenHash, expiresAtIso]
+      );
+    });
+  }
+
+  async consumePasswordResetToken(
+    tokenHash: string,
+    newPassword: string
+  ): Promise<User> {
+    return this.withTx(async (client) => {
+      const tokRes = await client.query(
+        "SELECT * FROM password_reset_tokens WHERE token_hash = $1 FOR UPDATE",
+        [tokenHash]
+      );
+      if (tokRes.rows.length === 0) {
+        throw new AppError("Link reset password tidak valid atau sudah kadaluarsa", 400);
+      }
+      const tok = tokRes.rows[0];
+      if (tok.used_at) {
+        throw new AppError("Link reset password ini sudah pernah digunakan", 400);
+      }
+      if (new Date(String(tok.expires_at)).getTime() < Date.now()) {
+        throw new AppError("Link reset password sudah kadaluarsa. Silakan minta link baru.", 400);
+      }
+      const userId = Number(tok.user_id);
+      const userRes = await client.query(
+        "SELECT * FROM users WHERE id = $1 FOR UPDATE",
+        [userId]
+      );
+      if (userRes.rows.length === 0 || userRes.rows[0].is_active === false) {
+        throw new AppError("Akun tidak ditemukan atau sedang nonaktif", 400);
+      }
+      const updated = await client.query(
+        "UPDATE users SET password_hash = $1, password_changed_at = NOW() WHERE id = $2 RETURNING *",
+        [hashPassword(newPassword), userId]
+      );
+      await client.query(
+        "UPDATE password_reset_tokens SET used_at = NOW() WHERE id = $1",
+        [Number(tok.id)]
+      );
+      return mapUserRow(updated.rows[0]);
+    });
   }
 
   async checkRateLimit(

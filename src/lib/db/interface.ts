@@ -45,6 +45,15 @@ export interface DatabaseAdapter {
   // Users & Auth
   findUserByUsername(identifier: string): Promise<UserRecord | null>;
   findUserById(id: number): Promise<UserRecord | null>;
+  createPasswordResetToken(
+    userId: number,
+    tokenHash: string,
+    expiresAtIso: string
+  ): Promise<void>;
+  consumePasswordResetToken(
+    tokenHash: string,
+    newPassword: string
+  ): Promise<User>;
   listUsers(storeId: number): Promise<User[]>;
   createUser(storeId: number, input: CreateUserInput): Promise<User>;
   updateUser(
