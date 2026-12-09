@@ -12,6 +12,10 @@ import {
 } from "lucide-react";
 import { formatDateTimeWIB, formatRupiah, formatTimeWIB } from "@/lib/format";
 import { paymentLabel } from "@/lib/channels";
+import {
+  clearThermalPrintRoot,
+  printThermalHtml,
+} from "@/lib/thermal-print";
 import type { Menu, Order, StoreSettings } from "@/lib/types";
 
 type PaperWidth = 58 | 80;
@@ -185,14 +189,91 @@ function buildKitchenTicketHtml(
   `;
 }
 
-const THERMAL_IFRAME_ID = "warung-pos-thermal-print-iframe";
-
-function removeThermalPrintIframe() {
-  if (typeof document === "undefined") return;
-  const existing = document.getElementById(THERMAL_IFRAME_ID);
-  if (existing && existing.parentNode) {
-    existing.parentNode.removeChild(existing);
-  }
+function buildReceiptExtraCss(paperWidth: PaperWidth): string {
+  const root = "#warung-pos-thermal-print-root";
+  return `
+    ${root} .store-name {
+      font-size: ${paperWidth === 58 ? 13 : 15}px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+    ${root} .meta { display: flex; flex-direction: column; gap: 2px; font-size: ${paperWidth === 58 ? 10 : 11}px; }
+    ${root} .item { margin-bottom: 5px; }
+    ${root} .item:last-child { margin-bottom: 0; }
+    ${root} .item-name { font-weight: 600; word-break: break-word; overflow-wrap: anywhere; }
+    ${root} .sub { font-size: ${paperWidth === 58 ? 10 : 11}px; }
+    ${root} .total-row { font-size: ${paperWidth === 58 ? 12 : 13}px; font-weight: 700; margin-bottom: 2px; }
+    ${root} .cancelled {
+      margin-top: 4px;
+      padding: 2px 4px;
+      border: 1px solid #000000;
+      text-align: center;
+      font-weight: 700;
+    }
+    ${root} .copy-badge {
+      margin-top: 4px;
+      padding: 2px 4px;
+      border: 1px dashed #000000;
+      text-align: center;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+    }
+    ${root} .notes { font-size: ${paperWidth === 58 ? 10 : 11}px; word-break: break-word; }
+    ${root} .footer { margin-top: 6px; text-align: center; font-size: ${paperWidth === 58 ? 10 : 11}px; }
+    ${root} .cut-separator {
+      margin: 14px 0;
+      padding: 8px 0;
+      border-top: 1px dashed #000000;
+      border-bottom: 1px dashed #000000;
+      text-align: center;
+      font-size: ${paperWidth === 58 ? 9 : 10}px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+    }
+    ${root} .kitchen-header {
+      display: inline-block;
+      border: 2px solid #000000;
+      padding: 2px 8px;
+      font-size: ${paperWidth === 58 ? 13 : 15}px;
+      font-weight: 700;
+      letter-spacing: 0.1em;
+    }
+    ${root} .kitchen-target {
+      margin-top: 4px;
+      padding: 4px 6px;
+      background: #000000;
+      color: #ffffff;
+      text-align: center;
+      font-size: ${paperWidth === 58 ? 12 : 13}px;
+      font-weight: 700;
+      word-break: break-word;
+    }
+    ${root} .kitchen-item { margin-bottom: 7px; }
+    ${root} .kitchen-item:last-child { margin-bottom: 0; }
+    ${root} .kitchen-item-title {
+      font-size: ${paperWidth === 58 ? 13 : 14}px;
+      font-weight: 700;
+      word-break: break-word;
+      overflow-wrap: anywhere;
+    }
+    ${root} .kitchen-bundle {
+      padding-left: 10px;
+      margin-top: 2px;
+      font-size: ${paperWidth === 58 ? 10 : 11}px;
+    }
+    ${root} .kitchen-note {
+      padding-left: 10px;
+      margin-top: 2px;
+      font-size: ${paperWidth === 58 ? 11 : 12}px;
+      font-weight: 700;
+      word-break: break-word;
+    }
+    ${root} .kitchen-global-note {
+      font-size: ${paperWidth === 58 ? 11 : 12}px;
+      word-break: break-word;
+    }
+  `;
 }
 
 function printThermalReceipt(
@@ -204,11 +285,6 @@ function printThermalReceipt(
   menuById: Map<number, Menu> = new Map(),
   onAfterPrint?: () => void
 ) {
-  removeThermalPrintIframe();
-  const fontSizePx = paperWidth === 58 ? 11 : 12;
-  const padX = paperWidth === 58 ? "2.5mm" : "4mm";
-  const padY = paperWidth === 58 ? "3mm" : "4mm";
-
   const bodyContent =
     mode === "both"
       ? `${buildCustomerReceiptHtml(order, settings, isCopy)}
@@ -218,217 +294,12 @@ function printThermalReceipt(
       ? buildKitchenTicketHtml(order, isCopy, menuById)
       : buildCustomerReceiptHtml(order, settings, isCopy);
 
-  const html = `<!doctype html>
-<html lang="id">
-<head>
-<meta charset="utf-8" />
-<title>${mode === "kitchen" ? "Tiket Dapur" : "Struk"} ${escapeHtml(order.orderNumber)}</title>
-<style id="page-size-style">
-  @page { size: ${paperWidth}mm 200mm; margin: 0; }
-</style>
-<style>
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  html, body {
-    width: ${paperWidth}mm;
-    background: #ffffff;
-    color: #000000;
-    font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    font-size: ${fontSizePx}px;
-    line-height: 1.35;
-    -webkit-print-color-adjust: exact;
-    print-color-adjust: exact;
-  }
-  .receipt {
-    width: ${paperWidth}mm;
-    padding: ${padY} ${padX};
-  }
-  .center { text-align: center; }
-  .bold { font-weight: 700; }
-  .store-name {
-    font-size: ${paperWidth === 58 ? 13 : 15}px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.03em;
-  }
-  .muted { font-size: ${paperWidth === 58 ? 10 : 11}px; }
-  .divider {
-    border-top: 1px dashed #000000;
-    margin: 6px 0;
-  }
-  .row {
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-start;
-    gap: 6px;
-    font-variant-numeric: tabular-nums;
-  }
-  .row > span:last-child {
-    text-align: right;
-    white-space: nowrap;
-  }
-  .meta { display: flex; flex-direction: column; gap: 2px; font-size: ${paperWidth === 58 ? 10 : 11}px; }
-  .item { margin-bottom: 5px; }
-  .item:last-child { margin-bottom: 0; }
-  .item-name { font-weight: 600; word-break: break-word; overflow-wrap: anywhere; }
-  .sub { font-size: ${paperWidth === 58 ? 10 : 11}px; }
-  .total-row { font-size: ${paperWidth === 58 ? 12 : 13}px; font-weight: 700; margin-bottom: 2px; }
-  .cancelled {
-    margin-top: 4px;
-    padding: 2px 4px;
-    border: 1px solid #000000;
-    text-align: center;
-    font-weight: 700;
-  }
-  .copy-badge {
-    margin-top: 4px;
-    padding: 2px 4px;
-    border: 1px dashed #000000;
-    text-align: center;
-    font-weight: 700;
-    letter-spacing: 0.08em;
-  }
-  .notes { font-size: ${paperWidth === 58 ? 10 : 11}px; word-break: break-word; }
-  .footer { margin-top: 6px; text-align: center; font-size: ${paperWidth === 58 ? 10 : 11}px; }
-  .cut-separator {
-    margin: 14px 0;
-    padding: 8px 0;
-    border-top: 1px dashed #000000;
-    border-bottom: 1px dashed #000000;
-    text-align: center;
-    font-size: ${paperWidth === 58 ? 9 : 10}px;
-    font-weight: 700;
-    letter-spacing: 0.08em;
-  }
-  .kitchen-header {
-    display: inline-block;
-    border: 2px solid #000000;
-    padding: 2px 8px;
-    font-size: ${paperWidth === 58 ? 13 : 15}px;
-    font-weight: 700;
-    letter-spacing: 0.1em;
-  }
-  .kitchen-target {
-    margin-top: 4px;
-    padding: 4px 6px;
-    background: #000000;
-    color: #ffffff;
-    text-align: center;
-    font-size: ${paperWidth === 58 ? 12 : 13}px;
-    font-weight: 700;
-    word-break: break-word;
-  }
-  .kitchen-item { margin-bottom: 7px; }
-  .kitchen-item:last-child { margin-bottom: 0; }
-  .kitchen-item-title {
-    font-size: ${paperWidth === 58 ? 13 : 14}px;
-    font-weight: 700;
-    word-break: break-word;
-    overflow-wrap: anywhere;
-  }
-  .kitchen-bundle {
-    padding-left: 10px;
-    margin-top: 2px;
-    font-size: ${paperWidth === 58 ? 10 : 11}px;
-  }
-  .kitchen-note {
-    padding-left: 10px;
-    margin-top: 2px;
-    font-size: ${paperWidth === 58 ? 11 : 12}px;
-    font-weight: 700;
-    word-break: break-word;
-  }
-  .kitchen-global-note {
-    font-size: ${paperWidth === 58 ? 11 : 12}px;
-    word-break: break-word;
-  }
-</style>
-</head>
-<body>
-  <div class="receipt" id="thermal-root">
-    ${bodyContent}
-  </div>
-</body>
-</html>`;
-
-  const iframe = document.createElement("iframe");
-  iframe.id = THERMAL_IFRAME_ID;
-  iframe.setAttribute("aria-hidden", "true");
-  iframe.style.position = "fixed";
-  iframe.style.right = "0";
-  iframe.style.bottom = "0";
-  iframe.style.width = `${paperWidth}mm`;
-  iframe.style.height = "0";
-  iframe.style.border = "0";
-  iframe.style.visibility = "hidden";
-  iframe.style.pointerEvents = "none";
-  document.body.appendChild(iframe);
-
-  const win = iframe.contentWindow;
-  const doc = win?.document;
-  if (!win || !doc) {
-    removeThermalPrintIframe();
-    try {
-      window.print();
-    } finally {
-      onAfterPrint?.();
-    }
-    return;
-  }
-
-  doc.open();
-  doc.write(html);
-  doc.close();
-
-  let afterPrintCalled = false;
-  const finish = () => {
-    if (afterPrintCalled) return;
-    afterPrintCalled = true;
-    try {
-      window.focus();
-    } catch {
-      // ignore focus errors
-    }
-    onAfterPrint?.();
-  };
-
-  const cleanup = () => {
-    finish();
-    if (iframe.parentNode) {
-      iframe.parentNode.removeChild(iframe);
-    }
-  };
-
-  win.addEventListener("afterprint", cleanup, { once: true });
-  const safetyTimer = setTimeout(cleanup, 15_000);
-
-  requestAnimationFrame(() => {
-    try {
-      const root = doc.getElementById("thermal-root");
-      if (root) {
-        const heightPx = root.getBoundingClientRect().height;
-        const heightMm = Math.max(60, Math.ceil((heightPx * 25.4) / 96) + 8);
-        const pageStyle = doc.getElementById("page-size-style");
-        if (pageStyle) {
-          pageStyle.textContent = `@page { size: ${paperWidth}mm ${heightMm}mm; margin: 0; }`;
-        }
-      }
-      requestAnimationFrame(() => {
-        try {
-          win.focus();
-          win.print();
-        } catch {
-          // ignore print errors
-        } finally {
-          setTimeout(() => {
-            clearTimeout(safetyTimer);
-            cleanup();
-          }, 350);
-        }
-      });
-    } catch {
-      clearTimeout(safetyTimer);
-      cleanup();
-    }
+  printThermalHtml({
+    title: `${mode === "kitchen" ? "Tiket Dapur" : "Struk"} ${order.orderNumber}`,
+    paperWidth,
+    bodyHtml: bodyContent,
+    extraCss: buildReceiptExtraCss(paperWidth),
+    onAfterPrint,
   });
 }
 
@@ -474,12 +345,12 @@ export function ReceiptModal({
       setPrinting(false);
     }
     return () => {
-      removeThermalPrintIframe();
+      clearThermalPrintRoot();
     };
   }, [order]);
 
   const handleClose = useCallback(() => {
-    removeThermalPrintIframe();
+    clearThermalPrintRoot();
     printingRef.current = false;
     setPrinting(false);
     onClose();

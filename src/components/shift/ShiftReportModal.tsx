@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Printer, X, CheckCircle2 } from "lucide-react";
 import { formatDateTimeWIB, formatRupiah } from "@/lib/format";
+import { printThermalHtml } from "@/lib/thermal-print";
 import type { Shift, StoreSettings } from "@/lib/types";
 
 type PaperWidth = 58 | 80;
@@ -21,9 +22,6 @@ function printThermalShiftReport(
   settings: StoreSettings,
   paperWidth: PaperWidth
 ) {
-  const fontSizePx = paperWidth === 58 ? 11 : 12;
-  const padX = paperWidth === 58 ? "2.5mm" : "4mm";
-  const padY = paperWidth === 58 ? "3mm" : "4mm";
   const { summary } = shift;
   const expected = shift.expectedCash ?? summary.expectedCash;
   const actual = shift.actualCash ?? 0;
@@ -43,24 +41,7 @@ function printThermalShiftReport(
     )
     .join("");
 
-  const html = `<!doctype html>
-<html lang="id">
-<head>
-<meta charset="utf-8" />
-<title>Laporan Shift #${shift.shiftNumber}</title>
-<style>
-  @page { size: ${paperWidth}mm 200mm; margin: 0; }
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  html, body { width: ${paperWidth}mm; background: #fff; color: #000; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: ${fontSizePx}px; line-height: 1.4; }
-  .sheet { width: ${paperWidth}mm; padding: ${padY} ${padX}; }
-  .center { text-align: center; }
-  .bold { font-weight: 700; }
-  .divider { border-top: 1px dashed #000; margin: 6px 0; }
-  .row { display: flex; justify-content: space-between; gap: 6px; margin: 2px 0; }
-</style>
-</head>
-<body>
-  <div class="sheet">
+  const bodyHtml = `
     <div class="center">
       <div class="bold">${escapeHtml(settings.storeName)}</div>
       <div>LAPORAN TUTUP KASIR</div>
@@ -91,32 +72,14 @@ function printThermalShiftReport(
     <div class="row bold"><span>Disetor Pemilik</span><span>${escapeHtml(formatRupiah(shift.depositCash ?? 0))}</span></div>
     ${movRows ? `<div class="divider"></div><div class="bold">RINCIAN KAS</div>${movRows}` : ""}
     ${shift.notes ? `<div class="divider"></div><div>Catatan: ${escapeHtml(shift.notes)}</div>` : ""}
-  </div>
-</body>
-</html>`;
+  `;
 
-  const iframe = document.createElement("iframe");
-  iframe.style.position = "fixed";
-  iframe.style.right = "0";
-  iframe.style.bottom = "0";
-  iframe.style.width = `${paperWidth}mm`;
-  iframe.style.height = "0";
-  iframe.style.border = "0";
-  document.body.appendChild(iframe);
-  const win = iframe.contentWindow;
-  const doc = iframe.contentDocument;
-  if (!win || !doc) {
-    iframe.remove();
-    return;
-  }
-  doc.open();
-  doc.write(html);
-  doc.close();
-  setTimeout(() => {
-    win.focus();
-    win.print();
-    setTimeout(() => iframe.remove(), 1000);
-  }, 150);
+  printThermalHtml({
+    title: `Laporan Shift #${shift.shiftNumber}`,
+    paperWidth,
+    bodyHtml,
+    extraCss: `#warung-pos-thermal-print-root .row { margin: 2px 0; }`,
+  });
 }
 
 interface ShiftReportModalProps {
