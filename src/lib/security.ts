@@ -81,3 +81,19 @@ export async function enforceRateLimit(options: {
     );
   }
 }
+
+export async function enforceMutationRateLimit(
+  request: Request,
+  userId: number,
+  scope: string,
+  maxAttempts = 60,
+  windowMs = 60_000
+): Promise<void> {
+  const ip = getClientIp(request);
+  await enforceRateLimit({
+    key: `mut:${scope}:${userId}:${ip}`,
+    maxAttempts,
+    windowMs,
+    message: "Terlalu banyak permintaan dalam waktu singkat. Coba lagi sebentar lagi.",
+  });
+}

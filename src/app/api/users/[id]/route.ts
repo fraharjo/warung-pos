@@ -4,7 +4,7 @@ import { getDb } from "@/lib/db";
 import { AppError } from "@/lib/errors";
 import { handleApiError, requireAdmin } from "@/lib/api-helpers";
 import { isDemoMode, isProtectedDemoUsername } from "@/lib/demo";
-import { verifySameOrigin } from "@/lib/security";
+import { enforceMutationRateLimit, verifySameOrigin } from "@/lib/security";
 import { parseJsonBody, validateUpdateUserInput } from "@/lib/validation";
 
 export async function PATCH(
@@ -14,6 +14,7 @@ export async function PATCH(
   try {
     verifySameOrigin(request);
     const admin = await requireAdmin();
+    await enforceMutationRateLimit(request, admin.userId, "users", 30, 60_000);
     const { id } = await context.params;
     const userId = Number(id);
     if (!Number.isInteger(userId) || userId <= 0) {
@@ -57,6 +58,7 @@ export async function DELETE(
   try {
     verifySameOrigin(request);
     const admin = await requireAdmin();
+    await enforceMutationRateLimit(request, admin.userId, "users", 30, 60_000);
     const { id } = await context.params;
     const userId = Number(id);
     if (!Number.isInteger(userId) || userId <= 0) {

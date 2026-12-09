@@ -3,7 +3,7 @@ import { getDb } from "@/lib/db";
 import { AppError } from "@/lib/errors";
 import { handleApiError, requireAdmin } from "@/lib/api-helpers";
 import { DEMO_LIMITS, isDemoMode } from "@/lib/demo";
-import { verifySameOrigin } from "@/lib/security";
+import { enforceMutationRateLimit, verifySameOrigin } from "@/lib/security";
 import { parseJsonBody, validateUpdateMenuInput } from "@/lib/validation";
 
 export async function PATCH(
@@ -13,6 +13,7 @@ export async function PATCH(
   try {
     verifySameOrigin(request);
     const admin = await requireAdmin();
+    await enforceMutationRateLimit(request, admin.userId, "menus", 60, 60_000);
     const { id } = await context.params;
     const menuId = Number(id);
     if (!Number.isInteger(menuId) || menuId <= 0) {
@@ -50,6 +51,7 @@ export async function DELETE(
   try {
     verifySameOrigin(request);
     const admin = await requireAdmin();
+    await enforceMutationRateLimit(request, admin.userId, "menus", 60, 60_000);
     const { id } = await context.params;
     const menuId = Number(id);
     if (!Number.isInteger(menuId) || menuId <= 0) {

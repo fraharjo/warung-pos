@@ -3,13 +3,20 @@ import { setSessionCookie } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { AppError } from "@/lib/errors";
 import { handleApiError, requireSuperAdmin } from "@/lib/api-helpers";
-import { verifySameOrigin } from "@/lib/security";
+import { enforceMutationRateLimit, verifySameOrigin } from "@/lib/security";
 import { parseJsonBody } from "@/lib/validation";
 
 export async function PATCH(request: Request) {
   try {
     verifySameOrigin(request);
     const session = await requireSuperAdmin();
+    await enforceMutationRateLimit(
+      request,
+      session.userId,
+      "superadmin-password",
+      10,
+      15 * 60_000
+    );
     const body = await parseJsonBody(request);
 
     const currentPassword =

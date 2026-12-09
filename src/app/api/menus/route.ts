@@ -3,7 +3,7 @@ import { getDb } from "@/lib/db";
 import { AppError } from "@/lib/errors";
 import { handleApiError, requireAdmin, requireAuth } from "@/lib/api-helpers";
 import { DEMO_LIMITS, isDemoMode } from "@/lib/demo";
-import { verifySameOrigin } from "@/lib/security";
+import { enforceMutationRateLimit, verifySameOrigin } from "@/lib/security";
 import { parseJsonBody, validateCreateMenuInput } from "@/lib/validation";
 
 export async function GET(request: Request) {
@@ -30,6 +30,7 @@ export async function POST(request: Request) {
   try {
     verifySameOrigin(request);
     const admin = await requireAdmin();
+    await enforceMutationRateLimit(request, admin.userId, "menus", 60, 60_000);
     const db = getDb();
     if (isDemoMode(admin.storeId)) {
       const existing = await db.listMenus(admin.storeId, true);

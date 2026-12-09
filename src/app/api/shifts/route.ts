@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { handleApiError, requireAuth } from "@/lib/api-helpers";
-import { verifySameOrigin } from "@/lib/security";
+import { enforceMutationRateLimit, verifySameOrigin } from "@/lib/security";
 import {
   clampLimit,
   parseJsonBody,
@@ -40,6 +40,7 @@ export async function POST(request: Request) {
   try {
     verifySameOrigin(request);
     const user = await requireAuth();
+    await enforceMutationRateLimit(request, user.userId, "shifts", 30, 60_000);
     const body = await parseJsonBody(request);
     const input = validateOpenShiftInput(body);
     const shift = await getDb().openShift(user.storeId, input, user);

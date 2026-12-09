@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { AppError } from "@/lib/errors";
 import { handleApiError, requireAuth } from "@/lib/api-helpers";
-import { verifySameOrigin } from "@/lib/security";
+import { enforceMutationRateLimit, verifySameOrigin } from "@/lib/security";
 import { parseJsonBody, validateCloseShiftInput } from "@/lib/validation";
 
 export async function POST(
@@ -12,6 +12,7 @@ export async function POST(
   try {
     verifySameOrigin(request);
     const user = await requireAuth();
+    await enforceMutationRateLimit(request, user.userId, "shifts", 30, 60_000);
     const { id } = await context.params;
     const shiftId = Number(id);
     if (!Number.isInteger(shiftId) || shiftId <= 0) {

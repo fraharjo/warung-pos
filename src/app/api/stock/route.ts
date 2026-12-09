@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { AppError } from "@/lib/errors";
 import { handleApiError, requireAdmin } from "@/lib/api-helpers";
-import { verifySameOrigin } from "@/lib/security";
+import { enforceMutationRateLimit, verifySameOrigin } from "@/lib/security";
 import {
   clampLimit,
   parseJsonBody,
@@ -33,6 +33,7 @@ export async function POST(request: Request) {
   try {
     verifySameOrigin(request);
     const admin = await requireAdmin();
+    await enforceMutationRateLimit(request, admin.userId, "stock", 60, 60_000);
     const body = await parseJsonBody(request);
 
     const db = getDb();

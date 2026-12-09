@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { AppError } from "@/lib/errors";
 import { handleApiError, requireSuperAdmin } from "@/lib/api-helpers";
-import { verifySameOrigin } from "@/lib/security";
+import { enforceMutationRateLimit, verifySameOrigin } from "@/lib/security";
 import { parseJsonBody } from "@/lib/validation";
 import type { StorePlan } from "@/lib/types";
 
@@ -12,7 +12,8 @@ export async function PATCH(
 ) {
   try {
     verifySameOrigin(request);
-    await requireSuperAdmin();
+    const session = await requireSuperAdmin();
+    await enforceMutationRateLimit(request, session.userId, "superadmin-stores", 60, 60_000);
     const { id } = await context.params;
     const storeId = Number(id);
     if (!Number.isInteger(storeId) || storeId <= 0) {
@@ -103,7 +104,8 @@ export async function DELETE(
 ) {
   try {
     verifySameOrigin(request);
-    await requireSuperAdmin();
+    const session = await requireSuperAdmin();
+    await enforceMutationRateLimit(request, session.userId, "superadmin-stores", 60, 60_000);
     const { id } = await context.params;
     const storeId = Number(id);
     if (!Number.isInteger(storeId) || storeId <= 0) {

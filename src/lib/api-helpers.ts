@@ -40,6 +40,21 @@ function isAppError(err: unknown): err is AppError {
   return false;
 }
 
+export function formatSafeErrorForLog(err: unknown): string {
+  if (err instanceof Error) {
+    const code =
+      "code" in err && typeof (err as { code?: unknown }).code === "string"
+        ? ` [${(err as { code: string }).code}]`
+        : "";
+    const redactedMessage = err.message.replace(
+      /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi,
+      "[redacted-email]"
+    );
+    return `${err.name}${code}: ${redactedMessage}`;
+  }
+  return "Unknown non-Error exception";
+}
+
 export function handleApiError(err: unknown) {
   if (isAppError(err)) {
     return NextResponse.json(
@@ -47,7 +62,11 @@ export function handleApiError(err: unknown) {
       { status: err.statusCode }
     );
   }
-  console.error("[API Error]", err);
+  if (process.env.NODE_ENV === "production") {
+    console.error("[API Error]", formatSafeErrorForLog(err));
+  } else {
+    console.error("[API Error]", err);
+  }
   return NextResponse.json(
     { error: "Terjadi kesalahan pada server" },
     { status: 500 }

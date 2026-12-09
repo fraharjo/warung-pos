@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { AppError } from "@/lib/errors";
 import { handleApiError, requireSuperAdmin } from "@/lib/api-helpers";
-import { verifySameOrigin } from "@/lib/security";
+import { enforceMutationRateLimit, verifySameOrigin } from "@/lib/security";
 import { parseJsonBody } from "@/lib/validation";
 
 export async function GET() {
@@ -18,7 +18,8 @@ export async function GET() {
 export async function PATCH(request: Request) {
   try {
     verifySameOrigin(request);
-    await requireSuperAdmin();
+    const session = await requireSuperAdmin();
+    await enforceMutationRateLimit(request, session.userId, "superadmin-settings", 30, 60_000);
     const body = await parseJsonBody(request);
     const supportWa =
       typeof body.supportWa === "string" ? body.supportWa.trim() : "";

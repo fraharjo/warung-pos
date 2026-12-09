@@ -3,7 +3,7 @@ import { getDb, getDbMode } from "@/lib/db";
 import { AppError } from "@/lib/errors";
 import { handleApiError, requireAdmin, requireAuth } from "@/lib/api-helpers";
 import { isDemoMode } from "@/lib/demo";
-import { verifySameOrigin } from "@/lib/security";
+import { enforceMutationRateLimit, verifySameOrigin } from "@/lib/security";
 import { parseJsonBody, validateUpdateSettingsInput } from "@/lib/validation";
 
 export async function GET() {
@@ -20,6 +20,7 @@ export async function PATCH(request: Request) {
   try {
     verifySameOrigin(request);
     const admin = await requireAdmin();
+    await enforceMutationRateLimit(request, admin.userId, "settings", 30, 60_000);
     if (isDemoMode(admin.storeId)) {
       throw new AppError(
         "Mode Demo: pengaturan toko & logo dikunci agar tampilan demo tetap rapi.",

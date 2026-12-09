@@ -75,7 +75,20 @@ export async function sendEmail(input: SendEmailInput): Promise<void> {
       attachments: input.attachments,
     });
   } catch (err) {
-    console.error("[Mailer Error]", err);
+    const code =
+      err instanceof Error &&
+      "code" in err &&
+      typeof (err as { code?: unknown }).code === "string"
+        ? ` [${(err as { code: string }).code}]`
+        : "";
+    const msg =
+      err instanceof Error
+        ? err.message.replace(
+            /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi,
+            "[redacted-email]"
+          )
+        : "Unknown SMTP error";
+    console.error(`[Mailer Error]${code} ${msg}`);
     throw new AppError(
       "Gagal mengirim email melalui SMTP. Periksa kembali SMTP_USER dan App Password (SMTP_PASS) Anda.",
       502

@@ -24,7 +24,47 @@ import type {
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const IMAGE_DATA_URL_RE =
-  /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/;
+  /^data:image\/(png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=]+)$/;
+
+function hasValidImageMagicBytes(
+  mimeSubtype: string,
+  base64Payload: string
+): boolean {
+  try {
+    const header = Buffer.from(base64Payload.slice(0, 32), "base64");
+    if (mimeSubtype === "png") {
+      return (
+        header.length >= 8 &&
+        header[0] === 0x89 &&
+        header[1] === 0x50 &&
+        header[2] === 0x4e &&
+        header[3] === 0x47 &&
+        header[4] === 0x0d &&
+        header[5] === 0x0a &&
+        header[6] === 0x1a &&
+        header[7] === 0x0a
+      );
+    }
+    if (mimeSubtype === "jpeg" || mimeSubtype === "jpg") {
+      return (
+        header.length >= 3 &&
+        header[0] === 0xff &&
+        header[1] === 0xd8 &&
+        header[2] === 0xff
+      );
+    }
+    if (mimeSubtype === "webp") {
+      return (
+        header.length >= 12 &&
+        header.subarray(0, 4).toString("ascii") === "RIFF" &&
+        header.subarray(8, 12).toString("ascii") === "WEBP"
+      );
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
 
 export function validateImageDataUrl(raw: unknown, label: string): string {
   if (typeof raw !== "string") {
@@ -34,11 +74,21 @@ export function validateImageDataUrl(raw: unknown, label: string): string {
   if (value.length > 500_000) {
     throw new AppError(`Ukuran ${label} terlalu besar (maksimal ~350KB)`, 400);
   }
-  if (value && !IMAGE_DATA_URL_RE.test(value)) {
-    throw new AppError(
-      `${label} harus berupa gambar PNG, JPEG, atau WebP`,
-      400
-    );
+  if (value) {
+    const match = IMAGE_DATA_URL_RE.exec(value);
+    if (!match) {
+      throw new AppError(
+        `${label} harus berupa gambar PNG, JPEG, atau WebP`,
+        400
+      );
+    }
+    const [, subtype, base64Payload] = match;
+    if (!hasValidImageMagicBytes(subtype, base64Payload)) {
+      throw new AppError(
+        `Isi file ${label} tidak sesuai dengan format gambar ${subtype.toUpperCase()}`,
+        400
+      );
+    }
   }
   return value;
 }

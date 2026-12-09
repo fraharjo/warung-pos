@@ -128,7 +128,8 @@ interface LocalStoreData {
   platformSettings?: PlatformSettings;
 }
 
-const DATA_DIR = path.join(process.cwd(), ".local-data");
+const DATA_DIR =
+  process.env.LOCAL_DATA_DIR?.trim() || path.join(process.cwd(), ".local-data");
 const DATA_FILE = path.join(DATA_DIR, "db.json");
 
 function stripPassword(user: UserRecord): User {
