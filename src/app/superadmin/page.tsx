@@ -14,7 +14,17 @@ export default async function SuperAdminPage() {
     redirect(session.role === "admin" ? "/admin" : "/pos");
   }
 
-  const stores = await getDb().listStores();
+  const db = getDb();
+  const [stores, platformSettings] = await Promise.all([
+    db.listStores(),
+    db.getPlatformSettings(),
+  ]);
 
-  return <SuperAdminClient user={session} initialStores={stores} />;
+  return (
+    <SuperAdminClient
+      user={session}
+      initialStores={stores}
+      initialSupportWa={platformSettings.supportWa}
+    />
+  );
 }

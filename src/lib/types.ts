@@ -2,6 +2,10 @@ export type UserRole = "superadmin" | "admin" | "kasir";
 
 export type StorePlan = "trial" | "pro" | "lifetime";
 
+export interface PlatformSettings {
+  supportWa: string;
+}
+
 export interface Store {
   id: number;
   name: string;

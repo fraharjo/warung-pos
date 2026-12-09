@@ -43,6 +43,7 @@ interface AdminClientProps {
   dbMode: "postgres" | "local";
   storePlan?: StorePlan;
   storeExpiresAt?: string | null;
+  supportWa?: string;
   initialReport: SalesReport;
   initialMenus: Menu[];
   initialCategories: CategoryItem[];
@@ -67,6 +68,7 @@ export function AdminClient({
   dbMode,
   storePlan = "lifetime",
   storeExpiresAt = null,
+  supportWa = "",
   initialReport,
   initialMenus,
   initialCategories,
@@ -139,7 +141,7 @@ export function AdminClient({
               (24 * 60 * 60 * 1000)
           );
           if (daysLeft > 5) return null;
-          const supportWa = process.env.NEXT_PUBLIC_SUPPORT_WA?.trim();
+          const wa = supportWa.trim();
           return (
             <div className="print:hidden w-full bg-amber-50 border-b border-amber-200 text-amber-950">
               <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
@@ -149,7 +151,7 @@ export function AdminClient({
                     tersisa {Math.max(0, daysLeft)} hari.
                   </strong>{" "}
                   Segera perpanjang agar akses kasir &amp; admin tidak terhenti.
-                  {supportWa ? ` Hubungi WA: ${supportWa}` : ""}
+                  {wa ? ` Hubungi WA: ${wa}` : ""}
                 </span>
               </div>
             </div>

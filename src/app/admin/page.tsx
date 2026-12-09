@@ -29,6 +29,7 @@ export default async function AdminPage() {
     categories,
     shifts,
     store,
+    platformSettings,
   ] = await Promise.all([
     db.getSalesReport(storeId, today, today),
     db.listMenus(storeId, true, true),
@@ -39,6 +40,7 @@ export default async function AdminPage() {
     db.listCategories(storeId),
     db.listShifts(storeId, 50),
     db.getStoreById(storeId),
+    db.getPlatformSettings(),
   ]);
 
   return (
@@ -47,6 +49,7 @@ export default async function AdminPage() {
       dbMode={getDbMode()}
       storePlan={store?.plan ?? "lifetime"}
       storeExpiresAt={store?.expiresAt ?? null}
+      supportWa={platformSettings.supportWa}
       initialReport={report}
       initialMenus={menus}
       initialCategories={categories}

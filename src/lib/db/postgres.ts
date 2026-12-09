@@ -30,6 +30,7 @@ import type {
   OrderStatus,
   PaymentMethod,
   PlatformConfig,
+  PlatformSettings,
   RegisterStoreInput,
   SalesReport,
   SessionUser,
@@ -220,7 +221,7 @@ function mapStoreRow(row: Record<string, unknown>): Store {
 }
 
 export class PostgresDatabase implements DatabaseAdapter {
-  readonly adapterVersion = 21;
+  readonly adapterVersion = 22;
   private pool: Pool;
   private initPromise: Promise<void> | null = null;
 
@@ -438,6 +439,14 @@ export class PostgresDatabase implements DatabaseAdapter {
         ALTER TABLE stores ADD COLUMN IF NOT EXISTS plan TEXT NOT NULL DEFAULT 'lifetime';
         ALTER TABLE stores ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ;
         ALTER TABLE stores ADD COLUMN IF NOT EXISTS suspend_reason TEXT NOT NULL DEFAULT '';
+
+        CREATE TABLE IF NOT EXISTS platform_settings (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          support_wa TEXT NOT NULL DEFAULT ''
+        );
+        INSERT INTO platform_settings (id, support_wa)
+        VALUES (1, '')
+        ON CONFLICT (id) DO NOTHING;
 
         SELECT setval(
           pg_get_serial_sequence('stores', 'id'),
@@ -854,6 +863,37 @@ export class PostgresDatabase implements DatabaseAdapter {
       );
       return mapUserRow(updated.rows[0]);
     });
+  }
+
+  async getPlatformSettings(): Promise<PlatformSettings> {
+    await this.ensureInitialized();
+    const res = await this.pool.query(
+      "SELECT support_wa FROM platform_settings WHERE id = 1 LIMIT 1"
+    );
+    const dbWa = res.rows[0]?.support_wa
+      ? String(res.rows[0].support_wa).trim()
+      : "";
+    return {
+      supportWa: dbWa || process.env.NEXT_PUBLIC_SUPPORT_WA?.trim() || "",
+    };
+  }
+
+  async updatePlatformSettings(
+    input: Partial<PlatformSettings>
+  ): Promise<PlatformSettings> {
+    await this.ensureInitialized();
+    const cur = await this.getPlatformSettings();
+    const nextSupportWa =
+      input.supportWa !== undefined
+        ? input.supportWa.trim().slice(0, 40)
+        : cur.supportWa;
+    await this.pool.query(
+      `INSERT INTO platform_settings (id, support_wa)
+       VALUES (1, $1)
+       ON CONFLICT (id) DO UPDATE SET support_wa = EXCLUDED.support_wa`,
+      [nextSupportWa]
+    );
+    return { supportWa: nextSupportWa };
   }
 
   async findUserByUsername(identifier: string): Promise<UserRecord | null> {

@@ -26,6 +26,7 @@ import type {
   Order,
   OrderItem,
   OrderStatus,
+  PlatformSettings,
   RegisterStoreInput,
   SalesReport,
   SessionUser,
@@ -123,6 +124,7 @@ interface LocalStoreData {
   }>;
   settings: StoreSettings;
   settingsByStore?: Record<number, StoreSettings>;
+  platformSettings?: PlatformSettings;
 }
 
 const DATA_DIR = path.join(process.cwd(), ".local-data");
@@ -247,7 +249,7 @@ function buildInitialData(): LocalStoreData {
 }
 
 export class LocalJsonDatabase implements DatabaseAdapter {
-  readonly adapterVersion = 21;
+  readonly adapterVersion = 22;
   private writeQueue: Promise<unknown> = Promise.resolve();
   private rateLimits = new Map<string, { count: number; resetAt: number }>();
 
@@ -647,6 +649,28 @@ export class LocalJsonDatabase implements DatabaseAdapter {
       user.passwordHash = hashPassword(newPassword);
       user.passwordChangedAt = new Date().toISOString();
       return stripPassword(user);
+    });
+  }
+
+  async getPlatformSettings(): Promise<PlatformSettings> {
+    const data = await this.readData();
+    const dbWa = data.platformSettings?.supportWa?.trim() || "";
+    return {
+      supportWa: dbWa || process.env.NEXT_PUBLIC_SUPPORT_WA?.trim() || "",
+    };
+  }
+
+  async updatePlatformSettings(
+    input: Partial<PlatformSettings>
+  ): Promise<PlatformSettings> {
+    return this.withLock((data) => {
+      const cur = data.platformSettings?.supportWa ?? "";
+      const nextSupportWa =
+        input.supportWa !== undefined
+          ? input.supportWa.trim().slice(0, 40)
+          : cur;
+      data.platformSettings = { supportWa: nextSupportWa };
+      return { supportWa: nextSupportWa };
     });
   }
 

@@ -20,6 +20,8 @@ import {
   Trash2,
   Clock,
   Infinity as InfinityIcon,
+  Phone,
+  Save,
 } from "lucide-react";
 import { formatDateShortID, formatDateTimeWIB, formatRupiah } from "@/lib/format";
 import type { SessionUser, Store } from "@/lib/types";
@@ -27,6 +29,7 @@ import type { SessionUser, Store } from "@/lib/types";
 interface SuperAdminClientProps {
   user: SessionUser;
   initialStores: Store[];
+  initialSupportWa?: string;
 }
 
 const SUSPEND_PRESETS = [
@@ -49,8 +52,11 @@ function isStoreExpired(store: Store): boolean {
 export function SuperAdminClient({
   user,
   initialStores,
+  initialSupportWa = "",
 }: SuperAdminClientProps) {
   const [stores, setStores] = useState<Store[]>(initialStores);
+  const [supportWa, setSupportWa] = useState(initialSupportWa);
+  const [savingWa, setSavingWa] = useState(false);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<
     "all" | "active" | "trial" | "inactive"
@@ -255,6 +261,34 @@ export function SuperAdminClient({
     }
   }
 
+  async function handleSaveSupportWa(e: React.FormEvent) {
+    e.preventDefault();
+    setSavingWa(true);
+    try {
+      const res = await fetch("/api/superadmin/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ supportWa: supportWa.trim() }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast("error", data.error || "Gagal menyimpan nomor WhatsApp CS");
+        return;
+      }
+      setSupportWa(data.platformSettings?.supportWa ?? "");
+      showToast(
+        "success",
+        data.platformSettings?.supportWa
+          ? "Nomor WhatsApp CS disimpan"
+          : "Nomor WhatsApp CS dihapus"
+      );
+    } catch {
+      showToast("error", "Koneksi gagal saat menyimpan nomor WhatsApp CS");
+    } finally {
+      setSavingWa(false);
+    }
+  }
+
   async function handleLogout() {
     await fetch("/api/auth/logout", { method: "POST" });
     window.location.assign("/login");
@@ -428,6 +462,50 @@ export function SuperAdminClient({
             </div>
           </div>
         </div>
+
+        {/* Support WA Setting Bar */}
+        <form
+          onSubmit={handleSaveSupportWa}
+          className="bg-white rounded-xl border border-slate-200 px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+        >
+          <div className="flex items-start gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center shrink-0">
+              <Phone className="w-4 h-4" aria-hidden="true" />
+            </div>
+            <div className="min-w-0">
+              <label
+                htmlFor="superadmin-support-wa"
+                className="block font-bold text-slate-900 text-sm"
+              >
+                Nomor WhatsApp CS / Pengelola
+              </label>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Otomatis ditampilkan pada pesan warung expired/nonaktif dan
+                banner pengingat masa aktif.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0 sm:w-80">
+            <input
+              id="superadmin-support-wa"
+              type="text"
+              maxLength={40}
+              value={supportWa}
+              onChange={(e) => setSupportWa(e.target.value)}
+              placeholder="Contoh: 0812-3456-7890"
+              className="flex-1 min-w-0 min-h-[38px] rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-700"
+            />
+            <button
+              type="submit"
+              disabled={savingWa}
+              className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-500 text-white text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Save className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{savingWa ? "Menyimpan..." : "Simpan"}</span>
+            </button>
+          </div>
+        </form>
 
         {/* Store Directory Card */}
         <section className="bg-white rounded-xl border border-slate-200 overflow-hidden">

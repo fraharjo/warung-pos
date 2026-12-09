@@ -11,6 +11,7 @@ import type {
   OpenShiftInput,
   Order,
   OrderStatus,
+  PlatformSettings,
   RegisterStoreInput,
   SalesReport,
   SessionUser,
@@ -55,6 +56,10 @@ export interface DatabaseAdapter {
     currentPassword: string,
     newPassword: string
   ): Promise<User>;
+  getPlatformSettings(): Promise<PlatformSettings>;
+  updatePlatformSettings(
+    input: Partial<PlatformSettings>
+  ): Promise<PlatformSettings>;
 
   // Users & Auth
   findUserByUsername(identifier: string): Promise<UserRecord | null>;
