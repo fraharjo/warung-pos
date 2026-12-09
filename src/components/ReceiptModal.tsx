@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   Printer,
   X,
@@ -185,6 +185,16 @@ function buildKitchenTicketHtml(
   `;
 }
 
+const THERMAL_IFRAME_ID = "warung-pos-thermal-print-iframe";
+
+function removeThermalPrintIframe() {
+  if (typeof document === "undefined") return;
+  const existing = document.getElementById(THERMAL_IFRAME_ID);
+  if (existing && existing.parentNode) {
+    existing.parentNode.removeChild(existing);
+  }
+}
+
 function printThermalReceipt(
   order: Order,
   settings: StoreSettings,
@@ -194,6 +204,7 @@ function printThermalReceipt(
   menuById: Map<number, Menu> = new Map(),
   onAfterPrint?: () => void
 ) {
+  removeThermalPrintIframe();
   const fontSizePx = paperWidth === 58 ? 11 : 12;
   const padX = paperWidth === 58 ? "2.5mm" : "4mm";
   const padY = paperWidth === 58 ? "3mm" : "4mm";
@@ -340,6 +351,7 @@ function printThermalReceipt(
 </html>`;
 
   const iframe = document.createElement("iframe");
+  iframe.id = THERMAL_IFRAME_ID;
   iframe.setAttribute("aria-hidden", "true");
   iframe.style.position = "fixed";
   iframe.style.right = "0";
@@ -348,13 +360,18 @@ function printThermalReceipt(
   iframe.style.height = "0";
   iframe.style.border = "0";
   iframe.style.visibility = "hidden";
+  iframe.style.pointerEvents = "none";
   document.body.appendChild(iframe);
 
   const win = iframe.contentWindow;
   const doc = win?.document;
   if (!win || !doc) {
-    iframe.remove();
-    window.print();
+    removeThermalPrintIframe();
+    try {
+      window.print();
+    } finally {
+      onAfterPrint?.();
+    }
     return;
   }
 
@@ -366,6 +383,11 @@ function printThermalReceipt(
   const finish = () => {
     if (afterPrintCalled) return;
     afterPrintCalled = true;
+    try {
+      window.focus();
+    } catch {
+      // ignore focus errors
+    }
     onAfterPrint?.();
   };
 
@@ -377,23 +399,36 @@ function printThermalReceipt(
   };
 
   win.addEventListener("afterprint", cleanup, { once: true });
-  setTimeout(cleanup, 60_000);
+  const safetyTimer = setTimeout(cleanup, 15_000);
 
   requestAnimationFrame(() => {
-    const root = doc.getElementById("thermal-root");
-    if (root) {
-      const heightPx = root.getBoundingClientRect().height;
-      const heightMm = Math.max(60, Math.ceil((heightPx * 25.4) / 96) + 8);
-      const pageStyle = doc.getElementById("page-size-style");
-      if (pageStyle) {
-        pageStyle.textContent = `@page { size: ${paperWidth}mm ${heightMm}mm; margin: 0; }`;
+    try {
+      const root = doc.getElementById("thermal-root");
+      if (root) {
+        const heightPx = root.getBoundingClientRect().height;
+        const heightMm = Math.max(60, Math.ceil((heightPx * 25.4) / 96) + 8);
+        const pageStyle = doc.getElementById("page-size-style");
+        if (pageStyle) {
+          pageStyle.textContent = `@page { size: ${paperWidth}mm ${heightMm}mm; margin: 0; }`;
+        }
       }
+      requestAnimationFrame(() => {
+        try {
+          win.focus();
+          win.print();
+        } catch {
+          // ignore print errors
+        } finally {
+          setTimeout(() => {
+            clearTimeout(safetyTimer);
+            cleanup();
+          }, 350);
+        }
+      });
+    } catch {
+      clearTimeout(safetyTimer);
+      cleanup();
     }
-    requestAnimationFrame(() => {
-      win.focus();
-      win.print();
-      setTimeout(finish, 300);
-    });
   });
 }
 
@@ -416,8 +451,10 @@ export function ReceiptModal({
   const kitchenEnabled = Boolean(settings.enableKitchenTicket);
   const [previewTab, setPreviewTab] = useState<PreviewTab>("customer");
   const [printStep, setPrintStep] = useState<
-    "idle" | "customer_done" | "all_done"
+    "idle" | "customer_done" | "kitchen_only" | "all_done"
   >("idle");
+  const [printing, setPrinting] = useState(false);
+  const printingRef = useRef(false);
   const [paperWidth, setPaperWidth] = useState<PaperWidth>(() => {
     if (typeof window === "undefined") return 58;
     const saved = window.localStorage.getItem(PAPER_WIDTH_STORAGE_KEY);
@@ -433,8 +470,20 @@ export function ReceiptModal({
     if (order) {
       setPreviewTab("customer");
       setPrintStep("idle");
+      printingRef.current = false;
+      setPrinting(false);
     }
+    return () => {
+      removeThermalPrintIframe();
+    };
   }, [order]);
+
+  const handleClose = useCallback(() => {
+    removeThermalPrintIframe();
+    printingRef.current = false;
+    setPrinting(false);
+    onClose();
+  }, [onClose]);
 
   function handlePaperWidthChange(width: PaperWidth) {
     setPaperWidth(width);
@@ -446,7 +495,9 @@ export function ReceiptModal({
   }
 
   const handlePrintCustomer = useCallback(() => {
-    if (!order) return;
+    if (!order || printingRef.current) return;
+    printingRef.current = true;
+    setPrinting(true);
     printThermalReceipt(
       order,
       settings,
@@ -455,8 +506,14 @@ export function ReceiptModal({
       "customer",
       menuById,
       () => {
+        printingRef.current = false;
+        setPrinting(false);
         if (kitchenEnabled && isNewOrder) {
-          setPrintStep((prev) => (prev === "all_done" ? "all_done" : "customer_done"));
+          setPrintStep((prev) =>
+            prev === "kitchen_only" || prev === "all_done"
+              ? "all_done"
+              : "customer_done"
+          );
           setPreviewTab("kitchen");
         }
       }
@@ -464,8 +521,11 @@ export function ReceiptModal({
   }, [order, settings, paperWidth, isNewOrder, kitchenEnabled, menuById]);
 
   const handlePrintKitchen = useCallback(() => {
-    if (!order) return;
-    const isKitchenCopy = !isNewOrder || printStep === "all_done";
+    if (!order || printingRef.current) return;
+    printingRef.current = true;
+    setPrinting(true);
+    const isKitchenCopy =
+      !isNewOrder || printStep === "all_done" || printStep === "kitchen_only";
     printThermalReceipt(
       order,
       settings,
@@ -474,8 +534,14 @@ export function ReceiptModal({
       "kitchen",
       menuById,
       () => {
+        printingRef.current = false;
+        setPrinting(false);
         if (kitchenEnabled && isNewOrder) {
-          setPrintStep("all_done");
+          setPrintStep((prev) =>
+            prev === "customer_done" || prev === "all_done"
+              ? "all_done"
+              : "kitchen_only"
+          );
         }
       }
     );
@@ -501,7 +567,7 @@ export function ReceiptModal({
     if (!order) return;
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape" && !isNewOrder) {
-        onClose();
+        handleClose();
       } else if (
         (e.key === "p" || e.key === "P") &&
         !e.metaKey &&
@@ -517,7 +583,7 @@ export function ReceiptModal({
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [order, isNewOrder, onClose, handlePrint]);
+  }, [order, isNewOrder, handleClose, handlePrint]);
 
   if (!order) return null;
 
@@ -525,7 +591,7 @@ export function ReceiptModal({
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-4 overflow-y-auto"
       onClick={() => {
-        if (!isNewOrder) onClose();
+        if (!isNewOrder) handleClose();
       }}
       role="presentation"
     >
@@ -575,7 +641,7 @@ export function ReceiptModal({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleClose}
             className="w-9 h-9 rounded-lg flex items-center justify-center text-slate-600 hover:bg-slate-200/70 hover:text-slate-900 transition cursor-pointer shrink-0"
             aria-label="Tutup struk"
           >
@@ -925,35 +991,45 @@ export function ReceiptModal({
             </div>
           )}
 
-          {kitchenEnabled && isNewOrder && printStep === "all_done" && (
-            <div className="rounded-lg bg-emerald-50 border border-emerald-200 px-3 py-2 text-xs text-emerald-900 flex items-center gap-2">
-              <CheckCircle2
-                className="w-4 h-4 text-emerald-700 shrink-0"
-                aria-hidden="true"
-              />
-              <span>Struk pelanggan &amp; Tiket Dapur sudah tercetak.</span>
-            </div>
-          )}
+          {kitchenEnabled &&
+            isNewOrder &&
+            (printStep === "all_done" || printStep === "kitchen_only") && (
+              <div className="rounded-lg bg-emerald-50 border border-emerald-200 px-3 py-2 text-xs text-emerald-900 flex items-center gap-2">
+                <CheckCircle2
+                  className="w-4 h-4 text-emerald-700 shrink-0"
+                  aria-hidden="true"
+                />
+                <span>
+                  {printStep === "all_done"
+                    ? "Struk pelanggan & Tiket Dapur sudah tercetak."
+                    : "Tiket Dapur sudah tercetak."}
+                </span>
+              </div>
+            )}
 
           <div className="flex flex-wrap gap-2">
             {kitchenEnabled && isNewOrder && printStep === "customer_done" ? (
               <>
                 <button
                   type="button"
+                  disabled={printing}
                   onClick={handlePrintKitchen}
-                  className="flex-1 min-h-[44px] flex items-center justify-center gap-2 rounded-lg bg-amber-600 hover:bg-amber-700 active:bg-amber-800 text-white font-semibold py-2.5 px-4 text-sm transition cursor-pointer whitespace-nowrap"
+                  className="flex-1 min-h-[44px] flex items-center justify-center gap-2 rounded-lg bg-amber-600 hover:bg-amber-700 active:bg-amber-800 disabled:opacity-60 disabled:cursor-not-allowed text-white font-semibold py-2.5 px-4 text-sm transition cursor-pointer whitespace-nowrap"
                 >
                   <UtensilsCrossed
                     className="w-4 h-4 shrink-0"
                     aria-hidden="true"
                   />
-                  <span>Lanjut Cetak Dapur (2/2)</span>
+                  <span>
+                    {printing ? "Mencetak..." : "Lanjut Cetak Dapur (2/2)"}
+                  </span>
                 </button>
                 <button
                   type="button"
+                  disabled={printing}
                   onClick={handlePrintCustomer}
                   title="Cetak ulang struk pelanggan"
-                  className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 font-semibold py-2.5 px-3 text-xs transition cursor-pointer whitespace-nowrap"
+                  className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-60 disabled:cursor-not-allowed text-slate-700 font-semibold py-2.5 px-3 text-xs transition cursor-pointer whitespace-nowrap"
                 >
                   <Printer className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                   <span>Struk</span>
@@ -963,8 +1039,9 @@ export function ReceiptModal({
               <>
                 <button
                   type="button"
+                  disabled={printing}
                   onClick={handlePrintCustomer}
-                  className={`flex-1 min-h-[44px] flex items-center justify-center gap-2 rounded-lg font-semibold py-2.5 px-4 text-sm transition cursor-pointer whitespace-nowrap ${
+                  className={`flex-1 min-h-[44px] flex items-center justify-center gap-2 rounded-lg font-semibold py-2.5 px-4 text-sm transition cursor-pointer whitespace-nowrap disabled:opacity-60 disabled:cursor-not-allowed ${
                     kitchenEnabled && isNewOrder && printStep === "all_done"
                       ? "border border-slate-300 bg-white hover:bg-slate-100 text-slate-800"
                       : "bg-blue-700 hover:bg-blue-800 active:bg-blue-900 text-white"
@@ -972,7 +1049,9 @@ export function ReceiptModal({
                 >
                   <Printer className="w-4 h-4 shrink-0" aria-hidden="true" />
                   <span>
-                    {kitchenEnabled && isNewOrder && printStep === "idle"
+                    {printing
+                      ? "Mencetak..."
+                      : kitchenEnabled && isNewOrder && printStep === "idle"
                       ? "Cetak Struk (1/2)"
                       : "Cetak Struk (P)"}
                   </span>
@@ -980,13 +1059,16 @@ export function ReceiptModal({
                 {kitchenEnabled && (
                   <button
                     type="button"
+                    disabled={printing}
                     onClick={handlePrintKitchen}
                     title={
-                      !isNewOrder || printStep === "all_done"
+                      !isNewOrder ||
+                      printStep === "all_done" ||
+                      printStep === "kitchen_only"
                         ? "Cetak ulang Tiket Dapur (dengan tanda SALINAN)"
                         : "Cetak Tiket Dapur saja"
                     }
-                    className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 font-semibold py-2.5 px-3.5 text-sm transition cursor-pointer whitespace-nowrap"
+                    className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-60 disabled:cursor-not-allowed text-slate-800 font-semibold py-2.5 px-3.5 text-sm transition cursor-pointer whitespace-nowrap"
                   >
                     <UtensilsCrossed
                       className="w-4 h-4 shrink-0"
@@ -999,7 +1081,7 @@ export function ReceiptModal({
             )}
             <button
               type="button"
-              onClick={onClose}
+              onClick={handleClose}
               className={`min-h-[44px] rounded-lg font-semibold py-2.5 px-5 text-sm transition cursor-pointer whitespace-nowrap ${
                 kitchenEnabled && isNewOrder && printStep === "all_done"
                   ? "bg-blue-700 hover:bg-blue-800 text-white"
