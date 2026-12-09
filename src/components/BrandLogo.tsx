@@ -1,6 +1,6 @@
 "use client";
 
-import { Flame } from "lucide-react";
+import { Store } from "lucide-react";
 
 interface BrandLogoProps {
   logoUrl?: string;
@@ -42,7 +42,7 @@ export function BrandLogo({
     <div
       className={`${sizeClass} bg-slate-900 flex items-center justify-center shrink-0`}
     >
-      <Flame className={`${iconClass} text-white`} aria-hidden="true" />
+      <Store className={`${iconClass} text-white`} aria-hidden="true" />
     </div>
   );
 }

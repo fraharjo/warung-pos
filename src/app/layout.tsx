@@ -6,12 +6,14 @@ import { PwaRegister } from "@/components/PwaRegister";
 import "./globals.css";
 
 export async function generateMetadata(): Promise<Metadata> {
-  let storeName = "Warung POS";
+  let storeName = process.env.NEXT_PUBLIC_APP_NAME?.trim() || "Warung POS";
   try {
     const session = await getSession();
-    const settings = await getDb().getSettings(session?.storeId ?? 1);
-    if (settings.storeName?.trim()) {
-      storeName = settings.storeName;
+    if (session) {
+      const settings = await getDb().getSettings(session.storeId);
+      if (settings.storeName?.trim()) {
+        storeName = settings.storeName;
+      }
     }
   } catch {
     // Fallback during static analysis / unavailable DB
