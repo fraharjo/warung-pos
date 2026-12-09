@@ -167,9 +167,45 @@ export function AdminClient({
               size="sm"
             />
             <div className="min-w-0">
-              <h1 className="font-bold text-slate-900 text-base leading-tight truncate">
-                {settings.storeName}
-              </h1>
+              <div className="flex items-center gap-2 min-w-0">
+                <h1 className="font-bold text-slate-900 text-base leading-tight truncate">
+                  {settings.storeName}
+                </h1>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("settings")}
+                  title="Lihat detail paket & masa aktif di Pengaturan"
+                  className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wide whitespace-nowrap shrink-0 cursor-pointer transition ${
+                    storePlan === "lifetime"
+                      ? "bg-slate-900 text-white hover:bg-slate-800"
+                      : storePlan === "pro"
+                      ? "bg-blue-100 text-blue-900 hover:bg-blue-200"
+                      : "bg-amber-100 text-amber-900 hover:bg-amber-200"
+                  }`}
+                >
+                  {storePlan === "lifetime"
+                    ? "Selamanya"
+                    : storePlan === "pro"
+                    ? storeExpiresAt
+                      ? `Pro · ${Math.max(
+                          0,
+                          Math.ceil(
+                            (new Date(storeExpiresAt).getTime() - Date.now()) /
+                              (24 * 60 * 60 * 1000)
+                          )
+                        )}h`
+                      : "Pro"
+                    : storeExpiresAt
+                    ? `Trial · ${Math.max(
+                        0,
+                        Math.ceil(
+                          (new Date(storeExpiresAt).getTime() - Date.now()) /
+                            (24 * 60 * 60 * 1000)
+                        )
+                      )} hari`
+                    : "Trial"}
+                </button>
+              </div>
               <p className="text-xs text-slate-600 truncate">
                 Admin • <span className="font-semibold text-slate-800">{user.name}</span>
               </p>
@@ -331,6 +367,9 @@ export function AdminClient({
             initialUsers={initialUsers}
             initialSettings={settings}
             dbMode={dbMode}
+            storePlan={storePlan}
+            storeExpiresAt={storeExpiresAt}
+            supportWa={supportWa}
             onSettingsUpdated={setSettings}
             onNotify={showToast}
           />

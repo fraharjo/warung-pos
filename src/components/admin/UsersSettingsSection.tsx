@@ -19,10 +19,14 @@ import {
   Trash2,
   ToggleRight,
   Mail,
+  Crown,
+  MessageCircle,
 } from "lucide-react";
+import { formatDateShortID } from "@/lib/format";
 import { resizeImageFileToDataUrl } from "@/lib/image-client";
 import type {
   PlatformConfig,
+  StorePlan,
   StoreSettings,
   User,
   UserRole,
@@ -78,6 +82,9 @@ interface UsersSettingsSectionProps {
   initialUsers: User[];
   initialSettings: StoreSettings;
   dbMode: "postgres" | "local";
+  storePlan?: StorePlan;
+  storeExpiresAt?: string | null;
+  supportWa?: string;
   onSettingsUpdated: (settings: StoreSettings) => void;
   onNotify: (type: "success" | "error", message: string) => void;
 }
@@ -99,6 +106,9 @@ export function UsersSettingsSection({
   initialUsers,
   initialSettings,
   dbMode,
+  storePlan = "lifetime",
+  storeExpiresAt = null,
+  supportWa = "",
   onSettingsUpdated,
   onNotify,
 }: UsersSettingsSectionProps) {
@@ -1069,6 +1079,105 @@ export function UsersSettingsSection({
                     </>
                   )}
                 </div>
+              </div>
+            </div>
+
+            {/* Paket & Masa Aktif */}
+            <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Crown className="w-4 h-4 text-amber-600" aria-hidden="true" />
+                  <h3 className="font-bold text-slate-900 text-sm">
+                    Paket &amp; Masa Aktif
+                  </h3>
+                </div>
+                <span
+                  className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wide ${
+                    storePlan === "lifetime"
+                      ? "bg-slate-900 text-white"
+                      : storePlan === "pro"
+                      ? "bg-blue-100 text-blue-900"
+                      : "bg-amber-100 text-amber-900"
+                  }`}
+                >
+                  {storePlan === "lifetime"
+                    ? "Selamanya"
+                    : storePlan === "pro"
+                    ? "Pro"
+                    : "Trial"}
+                </span>
+              </div>
+
+              <div className="p-4 space-y-3 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-600">Status Paket</span>
+                  <span className="font-bold text-slate-900">
+                    {storePlan === "lifetime"
+                      ? "Aktif Selamanya (Lifetime)"
+                      : storePlan === "pro"
+                      ? "Langganan Pro"
+                      : "Masa Uji Coba (Trial)"}
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-600">Berlaku Sampai</span>
+                  <span className="font-semibold text-slate-900">
+                    {storeExpiresAt
+                      ? formatDateShortID(storeExpiresAt.slice(0, 10))
+                      : "Tanpa batas waktu"}
+                  </span>
+                </div>
+
+                {storeExpiresAt && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-600">Sisa Masa Aktif</span>
+                    <span
+                      className={`font-bold tabular-nums ${
+                        Math.ceil(
+                          (new Date(storeExpiresAt).getTime() - Date.now()) /
+                            (24 * 60 * 60 * 1000)
+                        ) <= 5
+                          ? "text-amber-700"
+                          : "text-emerald-700"
+                      }`}
+                    >
+                      {Math.max(
+                        0,
+                        Math.ceil(
+                          (new Date(storeExpiresAt).getTime() - Date.now()) /
+                            (24 * 60 * 60 * 1000)
+                        )
+                      )}{" "}
+                      hari lagi
+                    </span>
+                  </div>
+                )}
+
+                {storePlan !== "lifetime" && supportWa.trim() && (() => {
+                  const digits = supportWa.replace(/[^0-9]/g, "");
+                  const waNum = digits.startsWith("0")
+                    ? `62${digits.slice(1)}`
+                    : digits;
+                  const waText = encodeURIComponent(
+                    `Halo, saya ingin perpanjang / upgrade langganan untuk ${settings.storeName}.`
+                  );
+                  return (
+                    <a
+                      href={
+                        waNum
+                          ? `https://wa.me/${waNum}?text=${waText}`
+                          : undefined
+                      }
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="mt-1 w-full min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-semibold px-3 py-2 transition"
+                    >
+                      <MessageCircle className="w-4 h-4" aria-hidden="true" />
+                      <span>Perpanjang via WA ({supportWa.trim()})</span>
+                    </a>
+                  );
+                })()}
               </div>
             </div>
 
