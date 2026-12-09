@@ -204,7 +204,7 @@ function mapStoreRow(row: Record<string, unknown>): Store {
 }
 
 export class PostgresDatabase implements DatabaseAdapter {
-  readonly adapterVersion = 19;
+  readonly adapterVersion = 20;
   private pool: Pool;
   private initPromise: Promise<void> | null = null;
 
@@ -782,6 +782,23 @@ export class PostgresDatabase implements DatabaseAdapter {
         [userId, tokenHash, expiresAtIso]
       );
     });
+  }
+
+  async getPasswordResetTokenStatus(
+    tokenHash: string
+  ): Promise<"valid" | "used" | "expired" | "invalid"> {
+    await this.ensureInitialized();
+    const res = await this.pool.query(
+      "SELECT used_at, expires_at FROM password_reset_tokens WHERE token_hash = $1 LIMIT 1",
+      [tokenHash]
+    );
+    if (res.rows.length === 0) return "invalid";
+    const tok = res.rows[0];
+    if (tok.used_at) return "used";
+    if (new Date(String(tok.expires_at)).getTime() < Date.now()) {
+      return "expired";
+    }
+    return "valid";
   }
 
   async consumePasswordResetToken(

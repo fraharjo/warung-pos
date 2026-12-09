@@ -50,6 +50,9 @@ export interface DatabaseAdapter {
     tokenHash: string,
     expiresAtIso: string
   ): Promise<void>;
+  getPasswordResetTokenStatus(
+    tokenHash: string
+  ): Promise<"valid" | "used" | "expired" | "invalid">;
   consumePasswordResetToken(
     tokenHash: string,
     newPassword: string

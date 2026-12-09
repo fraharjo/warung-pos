@@ -243,7 +243,7 @@ function buildInitialData(): LocalStoreData {
 }
 
 export class LocalJsonDatabase implements DatabaseAdapter {
-  readonly adapterVersion = 19;
+  readonly adapterVersion = 20;
   private writeQueue: Promise<unknown> = Promise.resolve();
   private rateLimits = new Map<string, { count: number; resetAt: number }>();
 
@@ -571,6 +571,19 @@ export class LocalJsonDatabase implements DatabaseAdapter {
         createdAt: now,
       });
     });
+  }
+
+  async getPasswordResetTokenStatus(
+    tokenHash: string
+  ): Promise<"valid" | "used" | "expired" | "invalid"> {
+    const data = await this.readData();
+    const tok = (data.passwordResetTokens ?? []).find(
+      (t) => t.tokenHash === tokenHash
+    );
+    if (!tok) return "invalid";
+    if (tok.usedAt) return "used";
+    if (new Date(tok.expiresAt).getTime() < Date.now()) return "expired";
+    return "valid";
   }
 
   async consumePasswordResetToken(

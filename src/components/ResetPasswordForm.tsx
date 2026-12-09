@@ -16,9 +16,11 @@ import { BrandLogo } from "./BrandLogo";
 export function ResetPasswordForm({
   appName,
   token,
+  tokenStatus = "valid",
 }: {
   appName: string;
   token: string;
+  tokenStatus?: "valid" | "used" | "expired" | "invalid";
 }) {
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -92,7 +94,33 @@ export function ResetPasswordForm({
             </div>
           )}
 
-          {done ? (
+          {tokenStatus !== "valid" ? (
+            <div className="space-y-4">
+              <div
+                role="alert"
+                className="flex items-start gap-2.5 rounded-lg bg-amber-50 border border-amber-200 px-3.5 py-3 text-sm text-amber-950"
+              >
+                <AlertCircle
+                  className="w-4 h-4 shrink-0 mt-0.5 text-amber-700"
+                  aria-hidden="true"
+                />
+                <span>
+                  {tokenStatus === "used"
+                    ? "Link reset password ini sudah pernah digunakan. Silakan login dengan password baru Anda atau minta link baru."
+                    : tokenStatus === "expired"
+                    ? "Link reset password ini sudah kadaluarsa (berlaku 15 menit). Silakan minta link baru."
+                    : "Link reset password tidak valid. Pastikan Anda membuka link lengkap dari email."}
+                </span>
+              </div>
+              <Link
+                href="/forgot-password"
+                className="w-full min-h-[46px] flex items-center justify-center gap-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-semibold py-3 px-4 text-sm transition"
+              >
+                <span>Minta Link Reset Baru</span>
+                <ArrowRight className="w-4 h-4" aria-hidden="true" />
+              </Link>
+            </div>
+          ) : done ? (
             <div className="space-y-4">
               <div className="flex items-start gap-2.5 rounded-lg bg-emerald-50 border border-emerald-200 px-3.5 py-3 text-sm text-emerald-900">
                 <CheckCircle2
