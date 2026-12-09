@@ -143,7 +143,7 @@ export function ShiftsSection({
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-mono font-bold text-sm text-slate-900">
-                        Shift #{shift.id}
+                        Shift #{shift.shiftNumber}
                       </span>
                       <span
                         className={`inline-flex items-center px-2 py-0.5 rounded-md text-xs font-bold ${
@@ -410,7 +410,7 @@ export function ShiftsSection({
           onClosed={async (closed) => {
             setForceCloseTarget(null);
             setReportTarget(closed);
-            onNotify("success", `Shift #${closed.id} ditutup paksa`);
+            onNotify("success", `Shift #${closed.shiftNumber} ditutup paksa`);
             await reloadShifts();
           }}
           onError={(msg) => onNotify("error", msg)}

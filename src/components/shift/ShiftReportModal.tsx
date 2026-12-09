@@ -47,7 +47,7 @@ function printThermalShiftReport(
 <html lang="id">
 <head>
 <meta charset="utf-8" />
-<title>Laporan Shift #${shift.id}</title>
+<title>Laporan Shift #${shift.shiftNumber}</title>
 <style>
   @page { size: ${paperWidth}mm 200mm; margin: 0; }
   * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -66,7 +66,7 @@ function printThermalShiftReport(
       <div>LAPORAN TUTUP KASIR</div>
     </div>
     <div class="divider"></div>
-    <div class="row"><span>Shift</span><span class="bold">#${shift.id}</span></div>
+    <div class="row"><span>Shift</span><span class="bold">#${shift.shiftNumber}</span></div>
     <div class="row"><span>Kasir</span><span>${escapeHtml(shift.cashierName)}</span></div>
     <div class="row"><span>Buka</span><span>${escapeHtml(formatDateTimeWIB(shift.openedAt))}</span></div>
     ${shift.closedAt ? `<div class="row"><span>Tutup</span><span>${escapeHtml(formatDateTimeWIB(shift.closedAt))}</span></div>` : ""}
@@ -167,7 +167,7 @@ export function ShiftReportModal({
                 id="shift-report-title"
                 className="font-bold text-slate-900 text-base"
               >
-                Laporan Shift #{shift.id}
+                Laporan Shift #{shift.shiftNumber}
               </h2>
               <p className="text-xs text-slate-600">
                 Kasir: {shift.cashierName}

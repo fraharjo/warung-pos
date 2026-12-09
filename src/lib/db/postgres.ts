@@ -221,7 +221,7 @@ function mapStoreRow(row: Record<string, unknown>): Store {
 }
 
 export class PostgresDatabase implements DatabaseAdapter {
-  readonly adapterVersion = 22;
+  readonly adapterVersion = 23;
   private pool: Pool;
   private initPromise: Promise<void> | null = null;
 
@@ -486,6 +486,14 @@ export class PostgresDatabase implements DatabaseAdapter {
         CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_store_order_number ON orders(store_id, order_number);
         ALTER TABLE stock_logs ADD COLUMN IF NOT EXISTS store_id INTEGER NOT NULL DEFAULT 1;
         ALTER TABLE shifts ADD COLUMN IF NOT EXISTS store_id INTEGER NOT NULL DEFAULT 1;
+        ALTER TABLE shifts ADD COLUMN IF NOT EXISTS shift_number INTEGER;
+        UPDATE shifts s
+        SET shift_number = sub.rn
+        FROM (
+          SELECT id, ROW_NUMBER() OVER (PARTITION BY store_id ORDER BY id ASC)::int AS rn
+          FROM shifts
+        ) sub
+        WHERE s.id = sub.id AND s.shift_number IS NULL;
 
         CREATE INDEX IF NOT EXISTS idx_users_store_id ON users(store_id);
         CREATE INDEX IF NOT EXISTS idx_menus_store_id ON menus(store_id);
@@ -2525,6 +2533,7 @@ export class PostgresDatabase implements DatabaseAdapter {
       );
       return {
         id,
+        shiftNumber: r.shift_number != null ? Number(r.shift_number) : id,
         cashierId: Number(r.cashier_id),
         cashierName: String(r.cashier_name),
         openedAt: new Date(String(r.opened_at)).toISOString(),
@@ -2592,10 +2601,21 @@ export class PostgresDatabase implements DatabaseAdapter {
           409
         );
       }
+      const maxRes = await client.query(
+        "SELECT COALESCE(MAX(shift_number), 0)::int AS max_num FROM shifts WHERE store_id = $1",
+        [storeId]
+      );
+      const nextShiftNumber = Number(maxRes.rows[0].max_num) + 1;
       const res = await client.query(
-        `INSERT INTO shifts (store_id, cashier_id, cashier_name, opening_cash, status)
-         VALUES ($1, $2, $3, $4, 'open') RETURNING *`,
-        [storeId, actor.userId, actor.name, Math.max(0, Math.round(input.openingCash))]
+        `INSERT INTO shifts (store_id, shift_number, cashier_id, cashier_name, opening_cash, status)
+         VALUES ($1, $2, $3, $4, $5, 'open') RETURNING *`,
+        [
+          storeId,
+          nextShiftNumber,
+          actor.userId,
+          actor.name,
+          Math.max(0, Math.round(input.openingCash)),
+        ]
       );
       const list = await this.hydrateShifts(res.rows, client);
       return list[0];

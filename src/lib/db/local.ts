@@ -76,6 +76,7 @@ interface StoredStockLog extends StockLog {
 interface StoredShift {
   id: number;
   storeId?: number;
+  shiftNumber?: number;
   cashierId: number;
   cashierName: string;
   openedAt: string;
@@ -249,7 +250,7 @@ function buildInitialData(): LocalStoreData {
 }
 
 export class LocalJsonDatabase implements DatabaseAdapter {
-  readonly adapterVersion = 22;
+  readonly adapterVersion = 23;
   private writeQueue: Promise<unknown> = Promise.resolve();
   private rateLimits = new Map<string, { count: number; resetAt: number }>();
 
@@ -338,8 +339,19 @@ export class LocalJsonDatabase implements DatabaseAdapter {
         if (!l.storeId) l.storeId = 1;
       }
       data.shifts = Array.isArray(data.shifts) ? data.shifts : [];
+      const shiftNumByStore = new Map<number, number>();
       for (const s of data.shifts) {
         if (!s.storeId) s.storeId = 1;
+        if (!s.shiftNumber) {
+          const next = (shiftNumByStore.get(s.storeId) ?? 0) + 1;
+          s.shiftNumber = next;
+          shiftNumByStore.set(s.storeId, next);
+        } else {
+          shiftNumByStore.set(
+            s.storeId,
+            Math.max(shiftNumByStore.get(s.storeId) ?? 0, s.shiftNumber)
+          );
+        }
       }
       data.cashMovements = Array.isArray(data.cashMovements)
         ? data.cashMovements
@@ -1971,6 +1983,7 @@ export class LocalJsonDatabase implements DatabaseAdapter {
     const summary = computeShiftSummary(s.openingCash, shiftOrders, movements);
     return {
       ...s,
+      shiftNumber: s.shiftNumber ?? s.id,
       movements,
       adjustments,
       summary,
@@ -2020,9 +2033,13 @@ export class LocalJsonDatabase implements DatabaseAdapter {
       }
       const nextId = (data.counters.shifts ?? 0) + 1;
       data.counters.shifts = nextId;
+      const maxNum = data.shifts
+        .filter((s) => (s.storeId || 1) === storeId)
+        .reduce((max, s) => Math.max(max, s.shiftNumber ?? 0), 0);
       const shift: StoredShift = {
         id: nextId,
         storeId,
+        shiftNumber: maxNum + 1,
         cashierId: actor.userId,
         cashierName: actor.name,
         openedAt: new Date().toISOString(),

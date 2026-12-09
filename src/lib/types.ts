@@ -93,6 +93,7 @@ export interface ShiftSummary {
 
 export interface Shift {
   id: number;
+  shiftNumber: number;
   cashierId: number;
   cashierName: string;
   openedAt: string;

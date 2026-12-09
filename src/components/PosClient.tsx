@@ -940,7 +940,7 @@ export function PosClient({
             setActiveShift(shift);
             showToast(
               "success",
-              `Shift #${shift.id} dibuka dengan modal ${formatRupiah(
+              `Shift #${shift.shiftNumber} dibuka dengan modal ${formatRupiah(
                 shift.openingCash
               )}`
             );
@@ -997,7 +997,7 @@ export function PosClient({
         >
           <div className="max-w-[1600px] mx-auto flex flex-wrap items-center justify-between gap-2 text-xs">
             <span>
-              <strong>Shift lama belum ditutup:</strong> Shift #{activeShift.id}{" "}
+              <strong>Shift lama belum ditutup:</strong> Shift #{activeShift.shiftNumber}{" "}
               oleh <strong>{activeShift.cashierName}</strong> (dibuka{" "}
               {formatDateTimeWIB(activeShift.openedAt)} WIB). Tutup shift lama
               sebelum memulai shift baru.
@@ -1272,7 +1272,7 @@ export function PosClient({
         {shiftEnabled && activeShift && (
           <div className="md:hidden border-t border-slate-100 px-4 py-1.5 flex items-center justify-between gap-2 bg-slate-50 text-xs">
             <span className="text-slate-600 truncate">
-              Shift #{activeShift.id} · sejak {formatTimeWIB(activeShift.openedAt)}
+              Shift #{activeShift.shiftNumber} · sejak {formatTimeWIB(activeShift.openedAt)}
             </span>
             <div className="flex items-center gap-1.5 shrink-0">
               <button
