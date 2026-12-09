@@ -22,6 +22,8 @@ import {
   Infinity as InfinityIcon,
   Phone,
   Save,
+  ChevronLeft,
+  ChevronRight,
 } from "lucide-react";
 import { formatDateShortID, formatDateTimeWIB, formatRupiah } from "@/lib/format";
 import type { SessionUser, Store } from "@/lib/types";
@@ -37,6 +39,8 @@ const SUSPEND_PRESETS = [
   "Menunggu konfirmasi pembayaran",
   "Akun tidak aktif / spam",
 ] as const;
+
+const PAGE_SIZE_OPTIONS = [10, 20, 50] as const;
 
 function getRemainingDays(expiresAt: string | null): number | null {
   if (!expiresAt) return null;
@@ -61,6 +65,8 @@ export function SuperAdminClient({
   const [statusFilter, setStatusFilter] = useState<
     "all" | "active" | "trial" | "inactive"
   >("all");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState<number>(10);
   const [refreshing, setRefreshing] = useState(false);
   const [busyId, setBusyId] = useState<number | null>(null);
 
@@ -319,11 +325,17 @@ export function SuperAdminClient({
         s.name.toLowerCase().includes(q) ||
         (s.ownerName ?? "").toLowerCase().includes(q) ||
         (s.ownerUsername ?? "").toLowerCase().includes(q) ||
-        (s.ownerEmail ?? "").toLowerCase().includes(q) ||
-        String(s.id) === q
+        (s.ownerEmail ?? "").toLowerCase().includes(q)
       );
     });
   }, [stores, search, statusFilter]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const paginated = useMemo(() => {
+    const start = (safePage - 1) * pageSize;
+    return filtered.slice(start, start + pageSize);
+  }, [filtered, safePage, pageSize]);
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] flex flex-col">
@@ -526,7 +538,10 @@ export function SuperAdminClient({
                 <input
                   type="text"
                   value={search}
-                  onChange={(e) => setSearch(e.target.value)}
+                  onChange={(e) => {
+                    setSearch(e.target.value);
+                    setPage(1);
+                  }}
                   placeholder="Cari warung, pemilik, email..."
                   className="w-full min-h-[38px] rounded-lg border border-slate-300 bg-white pl-9 pr-3 py-1.5 text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-700"
                 />
@@ -544,7 +559,10 @@ export function SuperAdminClient({
                   <button
                     key={tab.key}
                     type="button"
-                    onClick={() => setStatusFilter(tab.key)}
+                    onClick={() => {
+                      setStatusFilter(tab.key);
+                      setPage(1);
+                    }}
                     className={`px-2.5 py-1.5 rounded-md font-semibold transition cursor-pointer whitespace-nowrap ${
                       statusFilter === tab.key
                         ? "bg-white text-slate-900 shadow-xs"
@@ -584,7 +602,7 @@ export function SuperAdminClient({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 text-sm">
-                {filtered.length === 0 ? (
+                {paginated.length === 0 ? (
                   <tr>
                     <td
                       colSpan={5}
@@ -594,7 +612,7 @@ export function SuperAdminClient({
                     </td>
                   </tr>
                 ) : (
-                  filtered.map((store) => {
+                  paginated.map((store) => {
                     const expired = isStoreExpired(store);
                     const daysLeft = getRemainingDays(store.expiresAt);
                     const isLocked = !store.isActive || expired;
@@ -608,9 +626,6 @@ export function SuperAdminClient({
                       >
                         <td className="py-3.5 px-4 align-top">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="font-mono text-xs font-bold text-slate-400">
-                              #{store.id}
-                            </span>
                             <span className="font-bold text-slate-900">
                               {store.name}
                             </span>
@@ -825,6 +840,65 @@ export function SuperAdminClient({
               </tbody>
             </table>
           </div>
+
+          {/* Pagination Footer */}
+          {filtered.length > 0 && (
+            <div className="px-5 py-3.5 border-t border-slate-200 bg-slate-50/60 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600">
+              <div className="flex items-center gap-2">
+                <span>
+                  Menampilkan{" "}
+                  <strong className="text-slate-900 tabular-nums">
+                    {(safePage - 1) * pageSize + 1}–
+                    {Math.min(safePage * pageSize, filtered.length)}
+                  </strong>{" "}
+                  dari{" "}
+                  <strong className="text-slate-900 tabular-nums">
+                    {filtered.length}
+                  </strong>{" "}
+                  warung
+                </span>
+                <select
+                  aria-label="Jumlah warung per halaman"
+                  value={pageSize}
+                  onChange={(e) => {
+                    setPageSize(Number(e.target.value));
+                    setPage(1);
+                  }}
+                  className="rounded-md border border-slate-300 bg-white pl-2.5 pr-7 py-1 text-xs font-semibold text-slate-800"
+                >
+                  {PAGE_SIZE_OPTIONS.map((opt) => (
+                    <option key={opt} value={opt}>
+                      {opt} / hal
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={safePage <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  className="min-h-[34px] px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed text-xs font-semibold text-slate-800 inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Sebelumnya</span>
+                </button>
+                <span className="px-2 font-mono font-semibold text-slate-800 tabular-nums">
+                  {safePage} / {totalPages}
+                </span>
+                <button
+                  type="button"
+                  disabled={safePage >= totalPages}
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  className="min-h-[34px] px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed text-xs font-semibold text-slate-800 inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <span>Berikutnya</span>
+                  <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          )}
         </section>
       </main>
 
