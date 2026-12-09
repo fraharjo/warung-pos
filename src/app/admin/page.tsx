@@ -19,22 +19,34 @@ export default async function AdminPage() {
   const storeId = session.storeId;
   const today = getTodayWIB();
 
-  const [report, menus, stockLogs, orders, users, settings, categories, shifts] =
-    await Promise.all([
-      db.getSalesReport(storeId, today, today),
-      db.listMenus(storeId, true, true),
-      db.listStockLogs(storeId, 200),
-      db.listOrders(storeId, { dateFrom: today, dateTo: today }),
-      db.listUsers(storeId),
-      db.getSettings(storeId),
-      db.listCategories(storeId),
-      db.listShifts(storeId, 50),
-    ]);
+  const [
+    report,
+    menus,
+    stockLogs,
+    orders,
+    users,
+    settings,
+    categories,
+    shifts,
+    store,
+  ] = await Promise.all([
+    db.getSalesReport(storeId, today, today),
+    db.listMenus(storeId, true, true),
+    db.listStockLogs(storeId, 200),
+    db.listOrders(storeId, { dateFrom: today, dateTo: today }),
+    db.listUsers(storeId),
+    db.getSettings(storeId),
+    db.listCategories(storeId),
+    db.listShifts(storeId, 50),
+    db.getStoreById(storeId),
+  ]);
 
   return (
     <AdminClient
       user={session}
       dbMode={getDbMode()}
+      storePlan={store?.plan ?? "lifetime"}
+      storeExpiresAt={store?.expiresAt ?? null}
       initialReport={report}
       initialMenus={menus}
       initialCategories={categories}

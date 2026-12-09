@@ -1,18 +1,26 @@
 export type UserRole = "superadmin" | "admin" | "kasir";
 
+export type StorePlan = "trial" | "pro" | "lifetime";
+
 export interface Store {
   id: number;
   name: string;
   slug: string;
+  plan: StorePlan;
+  expiresAt: string | null;
+  suspendReason: string;
   isActive: boolean;
   isDemo: boolean;
   createdAt: string;
+  ownerId?: number;
   ownerName?: string;
+  ownerUsername?: string;
   ownerEmail?: string;
   usersCount?: number;
   menusCount?: number;
   ordersCount?: number;
   totalRevenue?: number;
+  lastOrderAt?: string | null;
 }
 
 export interface RegisterStoreInput {

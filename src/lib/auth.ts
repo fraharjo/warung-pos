@@ -118,6 +118,9 @@ export async function getSession(): Promise<SessionUser | null> {
   if (dbUser.role !== "superadmin") {
     const store = await db.getStoreById(dbUser.storeId);
     if (!store || store.isActive === false) return null;
+    if (store.expiresAt && new Date(store.expiresAt).getTime() < Date.now()) {
+      return null;
+    }
   }
 
   if (dbUser.passwordChangedAt) {

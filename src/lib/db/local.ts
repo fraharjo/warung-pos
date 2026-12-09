@@ -1,6 +1,6 @@
 import fs from "fs/promises";
 import path from "path";
-import { hashPassword } from "../auth";
+import { hashPassword, verifyPassword } from "../auth";
 import { AppError } from "../errors";
 import {
   getPreviousPeriodRange,
@@ -35,6 +35,7 @@ import type {
   ShiftCashMovement,
   StockLog,
   Store,
+  StorePlan,
   StoreSettings,
   UpdateMenuInput,
   UpdateUserInput,
@@ -152,6 +153,9 @@ function buildInitialData(): LocalStoreData {
       id: 1,
       name: DEFAULT_STORE_SETTINGS.storeName,
       slug: "warung-pos",
+      plan: "lifetime",
+      expiresAt: null,
+      suspendReason: "",
       isActive: true,
       isDemo: true,
       createdAt: now,
@@ -243,7 +247,7 @@ function buildInitialData(): LocalStoreData {
 }
 
 export class LocalJsonDatabase implements DatabaseAdapter {
-  readonly adapterVersion = 20;
+  readonly adapterVersion = 21;
   private writeQueue: Promise<unknown> = Promise.resolve();
   private rateLimits = new Map<string, { count: number; resetAt: number }>();
 
@@ -258,11 +262,20 @@ export class LocalJsonDatabase implements DatabaseAdapter {
             id: 1,
             name: data.settings?.storeName || DEFAULT_STORE_SETTINGS.storeName,
             slug: "warung-pos",
+            plan: "lifetime",
+            expiresAt: null,
+            suspendReason: "",
             isActive: true,
             isDemo: true,
             createdAt: now,
           },
         ];
+      } else {
+        for (const s of data.stores) {
+          if (!s.plan) s.plan = "lifetime";
+          if (s.expiresAt === undefined) s.expiresAt = null;
+          if (s.suspendReason === undefined) s.suspendReason = "";
+        }
       }
       data.counters.stores = Math.max(
         data.counters.stores ?? 1,
@@ -406,6 +419,11 @@ export class LocalJsonDatabase implements DatabaseAdapter {
         id: storeId,
         name: storeName,
         slug,
+        plan: "trial",
+        expiresAt: new Date(
+          Date.now() + 14 * 24 * 60 * 60 * 1000
+        ).toISOString(),
+        suspendReason: "",
         isActive: true,
         isDemo: false,
         createdAt: now,
@@ -491,17 +509,30 @@ export class LocalJsonDatabase implements DatabaseAdapter {
       const storeMenus = data.menus.filter(
         (m) => (m.storeId || 1) === s.id && !m.isArchived
       );
-      const storeOrders = data.orders.filter(
-        (o) => (o.storeId || 1) === s.id && o.status === "completed"
+      const allStoreOrders = data.orders.filter(
+        (o) => (o.storeId || 1) === s.id
       );
+      const storeOrders = allStoreOrders.filter(
+        (o) => o.status === "completed"
+      );
+      const lastOrderAt =
+        allStoreOrders.length > 0
+          ? allStoreOrders.reduce(
+              (latest, o) => (o.createdAt > latest ? o.createdAt : latest),
+              allStoreOrders[0].createdAt
+            )
+          : null;
       return {
         ...s,
+        ownerId: owner?.id,
         ownerName: owner?.name,
+        ownerUsername: owner?.username,
         ownerEmail: owner?.email,
         usersCount: storeUsers.length,
         menusCount: storeMenus.length,
         ordersCount: storeOrders.length,
         totalRevenue: storeOrders.reduce((sum, o) => sum + o.totalAmount, 0),
+        lastOrderAt,
       };
     });
   }
@@ -513,7 +544,13 @@ export class LocalJsonDatabase implements DatabaseAdapter {
 
   async updateStore(
     storeId: number,
-    input: { isActive?: boolean; name?: string }
+    input: {
+      isActive?: boolean;
+      name?: string;
+      plan?: StorePlan;
+      expiresAt?: string | null;
+      suspendReason?: string;
+    }
   ): Promise<Store> {
     return this.withLock((data) => {
       const store = (data.stores ?? []).find((s) => s.id === storeId);
@@ -523,6 +560,14 @@ export class LocalJsonDatabase implements DatabaseAdapter {
       }
       if (input.isActive !== undefined) {
         store.isActive = Boolean(input.isActive);
+        if (store.isActive && input.suspendReason === undefined) {
+          store.suspendReason = "";
+        }
+      }
+      if (input.plan !== undefined) store.plan = input.plan;
+      if (input.expiresAt !== undefined) store.expiresAt = input.expiresAt;
+      if (input.suspendReason !== undefined) {
+        store.suspendReason = input.suspendReason.trim().slice(0, 200);
       }
       if (input.name?.trim()) {
         store.name = input.name.trim();
@@ -530,6 +575,78 @@ export class LocalJsonDatabase implements DatabaseAdapter {
         st.storeName = store.name;
       }
       return { ...store };
+    });
+  }
+
+  async deleteStore(storeId: number): Promise<void> {
+    if (storeId === 1) {
+      throw new AppError("Warung utama (#1) tidak dapat dihapus", 400);
+    }
+    return this.withLock((data) => {
+      const idx = (data.stores ?? []).findIndex((s) => s.id === storeId);
+      if (idx === -1) throw new AppError("Warung tidak ditemukan", 404);
+      const shiftIds = new Set(
+        (data.shifts ?? [])
+          .filter((s) => (s.storeId || 1) === storeId)
+          .map((s) => s.id)
+      );
+      data.shifts = (data.shifts ?? []).filter((s) => (s.storeId || 1) !== storeId);
+      data.cashMovements = (data.cashMovements ?? []).filter(
+        (m) => !shiftIds.has(m.shiftId)
+      );
+      data.shiftAdjustments = (data.shiftAdjustments ?? []).filter(
+        (a) => !shiftIds.has(a.shiftId)
+      );
+      data.orders = data.orders.filter((o) => (o.storeId || 1) !== storeId);
+      data.stockLogs = data.stockLogs.filter((l) => (l.storeId || 1) !== storeId);
+      data.menus = data.menus.filter((m) => (m.storeId || 1) !== storeId);
+      data.users = data.users.filter(
+        (u) => (u.storeId || 1) !== storeId || u.role === "superadmin"
+      );
+      if (data.categoriesByStore) delete data.categoriesByStore[storeId];
+      if (data.settingsByStore) delete data.settingsByStore[storeId];
+      data.stores!.splice(idx, 1);
+    });
+  }
+
+  async resetStoreOwnerPassword(
+    storeId: number,
+    newPassword: string
+  ): Promise<User> {
+    if (!newPassword || newPassword.length < 4 || newPassword.length > 128) {
+      throw new AppError("Password baru harus 4–128 karakter", 400);
+    }
+    return this.withLock((data) => {
+      const owner = data.users.find(
+        (u) => (u.storeId || 1) === storeId && u.role === "admin"
+      );
+      if (!owner) {
+        throw new AppError("Akun admin/pemilik warung tidak ditemukan", 404);
+      }
+      owner.passwordHash = hashPassword(newPassword);
+      owner.passwordChangedAt = new Date().toISOString();
+      owner.isActive = true;
+      return stripPassword(owner);
+    });
+  }
+
+  async changeOwnPassword(
+    userId: number,
+    currentPassword: string,
+    newPassword: string
+  ): Promise<User> {
+    if (!newPassword || newPassword.length < 4 || newPassword.length > 128) {
+      throw new AppError("Password baru harus 4–128 karakter", 400);
+    }
+    return this.withLock((data) => {
+      const user = data.users.find((u) => u.id === userId);
+      if (!user) throw new AppError("Pengguna tidak ditemukan", 404);
+      if (!verifyPassword(currentPassword, user.passwordHash)) {
+        throw new AppError("Password saat ini tidak sesuai", 400);
+      }
+      user.passwordHash = hashPassword(newPassword);
+      user.passwordChangedAt = new Date().toISOString();
+      return stripPassword(user);
     });
   }
 

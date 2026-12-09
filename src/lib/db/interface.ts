@@ -20,6 +20,7 @@ import type {
   ShiftCashMovement,
   StockLog,
   Store,
+  StorePlan,
   StoreSettings,
   UpdateMenuInput,
   UpdateUserInput,
@@ -39,8 +40,21 @@ export interface DatabaseAdapter {
   getStoreById(storeId: number): Promise<Store | null>;
   updateStore(
     storeId: number,
-    input: { isActive?: boolean; name?: string }
+    input: {
+      isActive?: boolean;
+      name?: string;
+      plan?: StorePlan;
+      expiresAt?: string | null;
+      suspendReason?: string;
+    }
   ): Promise<Store>;
+  deleteStore(storeId: number): Promise<void>;
+  resetStoreOwnerPassword(storeId: number, newPassword: string): Promise<User>;
+  changeOwnPassword(
+    userId: number,
+    currentPassword: string,
+    newPassword: string
+  ): Promise<User>;
 
   // Users & Auth
   findUserByUsername(identifier: string): Promise<UserRecord | null>;

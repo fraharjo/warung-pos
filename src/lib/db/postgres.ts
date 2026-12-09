@@ -1,5 +1,5 @@
 import { Pool, type PoolClient } from "pg";
-import { hashPassword } from "../auth";
+import { hashPassword, verifyPassword } from "../auth";
 import { AppError } from "../errors";
 import {
   getPreviousPeriodRange,
@@ -41,6 +41,7 @@ import type {
   StockLog,
   StockLogReason,
   Store,
+  StorePlan,
   StoreSettings,
   UpdateMenuInput,
   UpdateUserInput,
@@ -187,24 +188,39 @@ function mapUserRow(row: Record<string, unknown>): User {
 }
 
 function mapStoreRow(row: Record<string, unknown>): Store {
+  const rawPlan = String(row.plan || "lifetime");
+  const plan: StorePlan =
+    rawPlan === "trial" || rawPlan === "pro" || rawPlan === "lifetime"
+      ? rawPlan
+      : "lifetime";
   return {
     id: Number(row.id),
     name: String(row.name),
     slug: String(row.slug),
+    plan,
+    expiresAt: row.expires_at
+      ? new Date(String(row.expires_at)).toISOString()
+      : null,
+    suspendReason: row.suspend_reason ? String(row.suspend_reason) : "",
     isActive: row.is_active === undefined ? true : Boolean(row.is_active),
     isDemo: Boolean(row.is_demo),
     createdAt: new Date(String(row.created_at)).toISOString(),
+    ownerId: row.owner_id != null ? Number(row.owner_id) : undefined,
     ownerName: row.owner_name ? String(row.owner_name) : undefined,
+    ownerUsername: row.owner_username ? String(row.owner_username) : undefined,
     ownerEmail: row.owner_email ? String(row.owner_email) : undefined,
     usersCount: row.users_count !== undefined ? Number(row.users_count) : undefined,
     menusCount: row.menus_count !== undefined ? Number(row.menus_count) : undefined,
     ordersCount: row.orders_count !== undefined ? Number(row.orders_count) : undefined,
     totalRevenue: row.total_revenue !== undefined ? Number(row.total_revenue) : undefined,
+    lastOrderAt: row.last_order_at
+      ? new Date(String(row.last_order_at)).toISOString()
+      : null,
   };
 }
 
 export class PostgresDatabase implements DatabaseAdapter {
-  readonly adapterVersion = 20;
+  readonly adapterVersion = 21;
   private pool: Pool;
   private initPromise: Promise<void> | null = null;
 
@@ -419,6 +435,10 @@ export class PostgresDatabase implements DatabaseAdapter {
         VALUES (1, 'Warung POS', 'warung-pos', TRUE, TRUE)
         ON CONFLICT (id) DO NOTHING;
 
+        ALTER TABLE stores ADD COLUMN IF NOT EXISTS plan TEXT NOT NULL DEFAULT 'lifetime';
+        ALTER TABLE stores ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ;
+        ALTER TABLE stores ADD COLUMN IF NOT EXISTS suspend_reason TEXT NOT NULL DEFAULT '';
+
         SELECT setval(
           pg_get_serial_sequence('stores', 'id'),
           GREATEST((SELECT COALESCE(MAX(id), 1) FROM stores), 1)
@@ -607,10 +627,13 @@ export class PostgresDatabase implements DatabaseAdapter {
         slug = `${baseSlug}-${Math.floor(1000 + Math.random() * 9000)}`;
       }
 
+      const trialExpiresIso = new Date(
+        Date.now() + 14 * 24 * 60 * 60 * 1000
+      ).toISOString();
       const storeRes = await client.query(
-        `INSERT INTO stores (name, slug, is_active, is_demo)
-         VALUES ($1, $2, TRUE, FALSE) RETURNING *`,
-        [storeName, slug]
+        `INSERT INTO stores (name, slug, plan, expires_at, suspend_reason, is_active, is_demo)
+         VALUES ($1, $2, 'trial', $3, '', TRUE, FALSE) RETURNING *`,
+        [storeName, slug, trialExpiresIso]
       );
       const storeRow = storeRes.rows[0];
       const storeId = Number(storeRow.id);
@@ -675,12 +698,15 @@ export class PostgresDatabase implements DatabaseAdapter {
     const res = await this.pool.query(`
       SELECT
         s.*,
+        (SELECT u.id FROM users u WHERE u.store_id = s.id AND u.role = 'admin' ORDER BY u.id ASC LIMIT 1) AS owner_id,
         (SELECT u.name FROM users u WHERE u.store_id = s.id AND u.role = 'admin' ORDER BY u.id ASC LIMIT 1) AS owner_name,
+        (SELECT u.username FROM users u WHERE u.store_id = s.id AND u.role = 'admin' ORDER BY u.id ASC LIMIT 1) AS owner_username,
         (SELECT u.email FROM users u WHERE u.store_id = s.id AND u.role = 'admin' ORDER BY u.id ASC LIMIT 1) AS owner_email,
         (SELECT COUNT(*)::int FROM users u WHERE u.store_id = s.id AND u.role <> 'superadmin') AS users_count,
         (SELECT COUNT(*)::int FROM menus m WHERE m.store_id = s.id AND m.is_archived = FALSE) AS menus_count,
         (SELECT COUNT(*)::int FROM orders o WHERE o.store_id = s.id AND o.status = 'completed') AS orders_count,
-        (SELECT COALESCE(SUM(o.total_amount), 0)::bigint FROM orders o WHERE o.store_id = s.id AND o.status = 'completed') AS total_revenue
+        (SELECT COALESCE(SUM(o.total_amount), 0)::bigint FROM orders o WHERE o.store_id = s.id AND o.status = 'completed') AS total_revenue,
+        (SELECT MAX(o.created_at) FROM orders o WHERE o.store_id = s.id) AS last_order_at
       FROM stores s
       ORDER BY s.id ASC
     `);
@@ -699,7 +725,13 @@ export class PostgresDatabase implements DatabaseAdapter {
 
   async updateStore(
     storeId: number,
-    input: { isActive?: boolean; name?: string }
+    input: {
+      isActive?: boolean;
+      name?: string;
+      plan?: StorePlan;
+      expiresAt?: string | null;
+      suspendReason?: string;
+    }
   ): Promise<Store> {
     return this.withTx(async (client) => {
       const found = await client.query(
@@ -716,9 +748,25 @@ export class PostgresDatabase implements DatabaseAdapter {
       const nextActive =
         input.isActive !== undefined ? Boolean(input.isActive) : Boolean(cur.is_active);
       const nextName = input.name?.trim() || String(cur.name);
+      const nextPlan = input.plan ?? String(cur.plan || "lifetime");
+      const nextExpiresAt =
+        input.expiresAt !== undefined
+          ? input.expiresAt
+          : cur.expires_at
+          ? new Date(String(cur.expires_at)).toISOString()
+          : null;
+      const nextSuspendReason =
+        input.suspendReason !== undefined
+          ? input.suspendReason.trim().slice(0, 200)
+          : nextActive
+          ? ""
+          : String(cur.suspend_reason || "");
+
       const res = await client.query(
-        "UPDATE stores SET is_active = $1, name = $2 WHERE id = $3 RETURNING *",
-        [nextActive, nextName, storeId]
+        `UPDATE stores
+         SET is_active = $1, name = $2, plan = $3, expires_at = $4, suspend_reason = $5
+         WHERE id = $6 RETURNING *`,
+        [nextActive, nextName, nextPlan, nextExpiresAt, nextSuspendReason, storeId]
       );
       if (input.name?.trim()) {
         await client.query(
@@ -727,6 +775,84 @@ export class PostgresDatabase implements DatabaseAdapter {
         );
       }
       return mapStoreRow(res.rows[0]);
+    });
+  }
+
+  async deleteStore(storeId: number): Promise<void> {
+    if (storeId === 1) {
+      throw new AppError("Warung utama (#1) tidak dapat dihapus", 400);
+    }
+    await this.withTx(async (client) => {
+      const found = await client.query(
+        "SELECT id FROM stores WHERE id = $1 FOR UPDATE",
+        [storeId]
+      );
+      if (found.rows.length === 0) {
+        throw new AppError("Warung tidak ditemukan", 404);
+      }
+      await client.query("DELETE FROM shifts WHERE store_id = $1", [storeId]);
+      await client.query("DELETE FROM orders WHERE store_id = $1", [storeId]);
+      await client.query("DELETE FROM stock_logs WHERE store_id = $1", [storeId]);
+      await client.query("DELETE FROM menus WHERE store_id = $1", [storeId]);
+      await client.query("DELETE FROM categories WHERE store_id = $1", [storeId]);
+      await client.query(
+        "DELETE FROM users WHERE store_id = $1 AND role <> 'superadmin'",
+        [storeId]
+      );
+      await client.query("DELETE FROM store_settings WHERE id = $1", [storeId]);
+      await client.query("DELETE FROM stores WHERE id = $1", [storeId]);
+    });
+  }
+
+  async resetStoreOwnerPassword(
+    storeId: number,
+    newPassword: string
+  ): Promise<User> {
+    if (!newPassword || newPassword.length < 4 || newPassword.length > 128) {
+      throw new AppError("Password baru harus 4–128 karakter", 400);
+    }
+    return this.withTx(async (client) => {
+      const ownerRes = await client.query(
+        "SELECT * FROM users WHERE store_id = $1 AND role = 'admin' ORDER BY id ASC LIMIT 1 FOR UPDATE",
+        [storeId]
+      );
+      if (ownerRes.rows.length === 0) {
+        throw new AppError("Akun admin/pemilik warung tidak ditemukan", 404);
+      }
+      const ownerId = Number(ownerRes.rows[0].id);
+      const updated = await client.query(
+        "UPDATE users SET password_hash = $1, password_changed_at = NOW(), is_active = TRUE WHERE id = $2 RETURNING *",
+        [hashPassword(newPassword), ownerId]
+      );
+      return mapUserRow(updated.rows[0]);
+    });
+  }
+
+  async changeOwnPassword(
+    userId: number,
+    currentPassword: string,
+    newPassword: string
+  ): Promise<User> {
+    if (!newPassword || newPassword.length < 4 || newPassword.length > 128) {
+      throw new AppError("Password baru harus 4–128 karakter", 400);
+    }
+    return this.withTx(async (client) => {
+      const found = await client.query(
+        "SELECT * FROM users WHERE id = $1 FOR UPDATE",
+        [userId]
+      );
+      if (found.rows.length === 0) {
+        throw new AppError("Pengguna tidak ditemukan", 404);
+      }
+      const row = found.rows[0];
+      if (!verifyPassword(currentPassword, String(row.password_hash))) {
+        throw new AppError("Password saat ini tidak sesuai", 400);
+      }
+      const updated = await client.query(
+        "UPDATE users SET password_hash = $1, password_changed_at = NOW() WHERE id = $2 RETURNING *",
+        [hashPassword(newPassword), userId]
+      );
+      return mapUserRow(updated.rows[0]);
     });
   }
 

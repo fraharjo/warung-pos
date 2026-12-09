@@ -40,9 +40,22 @@ export async function POST(request: Request) {
     }
     if (user.role !== "superadmin") {
       const store = await db.getStoreById(user.storeId);
+      const waContact = process.env.NEXT_PUBLIC_SUPPORT_WA?.trim();
+      const contactHint = waContact
+        ? ` Hubungi CS/WA: ${waContact}.`
+        : " Hubungi pengelola platform.";
       if (!store || store.isActive === false) {
+        const reason = store?.suspendReason?.trim();
         throw new AppError(
-          "Warung ini sedang dinonaktifkan. Hubungi pengelola platform.",
+          reason
+            ? `Warung dinonaktifkan (${reason}).${contactHint}`
+            : `Warung ini sedang dinonaktifkan.${contactHint}`,
+          403
+        );
+      }
+      if (store.expiresAt && new Date(store.expiresAt).getTime() < Date.now()) {
+        throw new AppError(
+          `Masa aktif langganan warung telah berakhir.${contactHint}`,
           403
         );
       }

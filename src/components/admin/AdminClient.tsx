@@ -25,6 +25,7 @@ import type {
   SessionUser,
   Shift,
   StockLog,
+  StorePlan,
   StoreSettings,
   User,
 } from "@/lib/types";
@@ -40,6 +41,8 @@ type AdminTab = "reports" | "stock" | "orders" | "shifts" | "menus" | "settings"
 interface AdminClientProps {
   user: SessionUser;
   dbMode: "postgres" | "local";
+  storePlan?: StorePlan;
+  storeExpiresAt?: string | null;
   initialReport: SalesReport;
   initialMenus: Menu[];
   initialCategories: CategoryItem[];
@@ -62,6 +65,8 @@ const TABS: Array<{ id: AdminTab; label: string; icon: typeof BarChart3 }> = [
 export function AdminClient({
   user,
   dbMode,
+  storePlan = "lifetime",
+  storeExpiresAt = null,
   initialReport,
   initialMenus,
   initialCategories,
@@ -126,6 +131,30 @@ export function AdminClient({
   return (
     <div className="min-h-screen w-full max-w-full overflow-x-clip flex flex-col bg-[#F8FAFC] text-slate-900">
       <DemoBanner storeId={user.storeId} />
+
+      {storeExpiresAt &&
+        (() => {
+          const daysLeft = Math.ceil(
+            (new Date(storeExpiresAt).getTime() - Date.now()) /
+              (24 * 60 * 60 * 1000)
+          );
+          if (daysLeft > 5) return null;
+          const supportWa = process.env.NEXT_PUBLIC_SUPPORT_WA?.trim();
+          return (
+            <div className="print:hidden w-full bg-amber-50 border-b border-amber-200 text-amber-950">
+              <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
+                <span className="font-medium">
+                  <strong>
+                    Masa aktif ({storePlan === "trial" ? "Trial" : "Pro"})
+                    tersisa {Math.max(0, daysLeft)} hari.
+                  </strong>{" "}
+                  Segera perpanjang agar akses kasir &amp; admin tidak terhenti.
+                  {supportWa ? ` Hubungi WA: ${supportWa}` : ""}
+                </span>
+              </div>
+            </div>
+          );
+        })()}
       {/* Top Navbar */}
       <header className="sticky top-0 z-30 w-full min-w-0 bg-white border-b border-slate-200">
         <div className="max-w-7xl w-full mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3 min-w-0">
