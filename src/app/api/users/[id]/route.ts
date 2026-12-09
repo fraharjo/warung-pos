@@ -21,7 +21,7 @@ export async function PATCH(
     }
 
     const db = getDb();
-    if (isDemoMode()) {
+    if (isDemoMode(admin.storeId)) {
       const target = await db.findUserById(userId);
       if (target && isProtectedDemoUsername(target.username)) {
         throw new AppError(
@@ -33,11 +33,13 @@ export async function PATCH(
 
     const body = await parseJsonBody(request);
     const input = validateUpdateUserInput(body);
-    const user = await db.updateUser(userId, input, admin.userId);
+    const user = await db.updateUser(admin.storeId, userId, input, admin.userId);
     if (userId === admin.userId && user.isActive !== false) {
       await setSessionCookie({
         userId: user.id,
+        storeId: user.storeId,
         username: user.username,
+        email: user.email || undefined,
         name: user.name,
         role: user.role,
       });
@@ -62,7 +64,7 @@ export async function DELETE(
     }
 
     const db = getDb();
-    if (isDemoMode()) {
+    if (isDemoMode(admin.storeId)) {
       const target = await db.findUserById(userId);
       if (target && isProtectedDemoUsername(target.username)) {
         throw new AppError(
@@ -72,7 +74,7 @@ export async function DELETE(
       }
     }
 
-    await db.deleteUser(userId, admin.userId);
+    await db.deleteUser(admin.storeId, userId, admin.userId);
     return NextResponse.json({ ok: true });
   } catch (err) {
     return handleApiError(err);

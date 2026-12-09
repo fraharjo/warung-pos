@@ -19,7 +19,7 @@ export async function POST(
     }
     const body = await parseJsonBody(request);
     const input = validateCloseShiftInput(body);
-    const shift = await getDb().closeShift(shiftId, input, user);
+    const shift = await getDb().closeShift(user.storeId, shiftId, input, user);
     return NextResponse.json({ shift });
   } catch (err) {
     return handleApiError(err);

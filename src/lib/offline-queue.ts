@@ -2,6 +2,7 @@ import type { CreateOrderInput } from "./types";
 
 export interface OfflineQueuedOrder {
   localId: string;
+  storeId?: number;
   tempOrderNumber: string;
   createdAt: string;
   payload: CreateOrderInput;
@@ -48,7 +49,9 @@ function writeFallback(items: OfflineQueuedOrder[]): void {
   }
 }
 
-export async function listOfflineOrders(): Promise<OfflineQueuedOrder[]> {
+export async function listOfflineOrders(
+  storeId?: number
+): Promise<OfflineQueuedOrder[]> {
   try {
     const db = await openDb();
     return await new Promise((resolve, reject) => {
@@ -56,24 +59,33 @@ export async function listOfflineOrders(): Promise<OfflineQueuedOrder[]> {
       const store = tx.objectStore(STORE_ORDERS);
       const req = store.getAll();
       req.onsuccess = () => {
-        const rows = (req.result as OfflineQueuedOrder[]) ?? [];
+        const all = (req.result as OfflineQueuedOrder[]) ?? [];
+        const rows =
+          storeId !== undefined
+            ? all.filter((o) => (o.storeId ?? 1) === storeId)
+            : all;
         rows.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
         resolve(rows);
       };
       req.onerror = () => reject(req.error);
     });
   } catch {
-    return readFallback();
+    const all = readFallback();
+    return storeId !== undefined
+      ? all.filter((o) => (o.storeId ?? 1) === storeId)
+      : all;
   }
 }
 
 export async function enqueueOfflineOrder(
-  payload: CreateOrderInput
+  payload: CreateOrderInput,
+  storeId?: number
 ): Promise<OfflineQueuedOrder> {
   const now = new Date().toISOString();
   const suffix = String(Date.now()).slice(-4);
   const item: OfflineQueuedOrder = {
     localId: `offline-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    storeId: storeId ?? 1,
     tempOrderNumber: `OFFLINE-${suffix}`,
     createdAt: now,
     payload,

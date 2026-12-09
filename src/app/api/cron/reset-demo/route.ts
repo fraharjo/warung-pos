@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
+import { isDemoMode } from "@/lib/demo";
 import { handleApiError } from "@/lib/api-helpers";
 
 function isValidCronAuth(request: Request): boolean {
@@ -16,6 +17,12 @@ function isValidCronAuth(request: Request): boolean {
 
 async function handleReset(request: Request) {
   try {
+    if (!isDemoMode(1)) {
+      return NextResponse.json(
+        { error: "Reset demo hanya diizinkan saat Mode Demo aktif" },
+        { status: 403 }
+      );
+    }
     if (!process.env.CRON_SECRET?.trim()) {
       return NextResponse.json(
         { error: "CRON_SECRET belum dikonfigurasi" },

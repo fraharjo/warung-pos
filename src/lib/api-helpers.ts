@@ -13,8 +13,16 @@ export async function requireAuth(): Promise<SessionUser> {
 
 export async function requireAdmin(): Promise<SessionUser> {
   const session = await requireAuth();
-  if (session.role !== "admin") {
+  if (session.role !== "admin" && session.role !== "superadmin") {
     throw new AppError("Akses ditolak: khusus Admin", 403);
+  }
+  return session;
+}
+
+export async function requireSuperAdmin(): Promise<SessionUser> {
+  const session = await requireAuth();
+  if (session.role !== "superadmin") {
+    throw new AppError("Akses ditolak: khusus Super Admin", 403);
   }
   return session;
 }

@@ -13,16 +13,20 @@ export default async function PosPage() {
   }
 
   const db = getDb();
+  const storeId = session.storeId;
   const today = getTodayWIB();
   const [menus, todayOrders, settings, categories] = await Promise.all([
-    db.listMenus(false),
-    db.listOrders({ dateFrom: today, dateTo: today }),
-    db.getSettings(),
-    db.listCategories(),
+    db.listMenus(storeId, false),
+    db.listOrders(storeId, { dateFrom: today, dateTo: today }),
+    db.getSettings(storeId),
+    db.listCategories(storeId),
   ]);
   const [activeShift, lastClosedShift] =
     settings.enableShift !== false
-      ? await Promise.all([db.getActiveShift(), db.getLastClosedShift()])
+      ? await Promise.all([
+          db.getActiveShift(storeId),
+          db.getLastClosedShift(storeId),
+        ])
       : [null, null];
 
   return (

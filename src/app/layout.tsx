@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Analytics } from "@vercel/analytics/next";
+import { getSession } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { PwaRegister } from "@/components/PwaRegister";
 import "./globals.css";
@@ -7,7 +8,8 @@ import "./globals.css";
 export async function generateMetadata(): Promise<Metadata> {
   let storeName = "Warung POS";
   try {
-    const settings = await getDb().getSettings();
+    const session = await getSession();
+    const settings = await getDb().getSettings(session?.storeId ?? 1);
     if (settings.storeName?.trim()) {
       storeName = settings.storeName;
     }

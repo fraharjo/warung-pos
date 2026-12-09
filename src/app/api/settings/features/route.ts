@@ -9,9 +9,9 @@ import { parseJsonBody, validateFeatureFlagsInput } from "@/lib/validation";
 export async function PATCH(request: Request) {
   try {
     verifySameOrigin(request);
-    await requireAdmin();
+    const admin = await requireAdmin();
 
-    if (isDemoMode()) {
+    if (isDemoMode(admin.storeId)) {
       throw new AppError(
         "Mode Demo: pengaturan fitur aplikasi dikunci agar semua fitur tetap bisa dicoba pengunjung.",
         403
@@ -20,7 +20,7 @@ export async function PATCH(request: Request) {
 
     const body = await parseJsonBody(request);
     const flags = validateFeatureFlagsInput(body);
-    const settings = await getDb().updateSettings(flags);
+    const settings = await getDb().updateSettings(admin.storeId, flags);
     return NextResponse.json({ settings });
   } catch (err) {
     return handleApiError(err);

@@ -11,6 +11,7 @@ import type {
   OpenShiftInput,
   Order,
   OrderStatus,
+  RegisterStoreInput,
   SalesReport,
   SessionUser,
   SetOpeningStockItem,
@@ -18,6 +19,7 @@ import type {
   ShiftAdjustment,
   ShiftCashMovement,
   StockLog,
+  Store,
   StoreSettings,
   UpdateMenuInput,
   UpdateUserInput,
@@ -31,13 +33,27 @@ export interface RateLimitResult {
 }
 
 export interface DatabaseAdapter {
+  // Global Stores & Registration (Multi-Tenant + Super Admin)
+  registerStore(input: RegisterStoreInput): Promise<{ store: Store; user: User }>;
+  listStores(): Promise<Store[]>;
+  getStoreById(storeId: number): Promise<Store | null>;
+  updateStore(
+    storeId: number,
+    input: { isActive?: boolean; name?: string }
+  ): Promise<Store>;
+
   // Users & Auth
-  findUserByUsername(username: string): Promise<UserRecord | null>;
+  findUserByUsername(identifier: string): Promise<UserRecord | null>;
   findUserById(id: number): Promise<UserRecord | null>;
-  listUsers(): Promise<User[]>;
-  createUser(input: CreateUserInput): Promise<User>;
-  updateUser(id: number, input: UpdateUserInput, actorId: number): Promise<User>;
-  deleteUser(id: number, actorId: number): Promise<void>;
+  listUsers(storeId: number): Promise<User[]>;
+  createUser(storeId: number, input: CreateUserInput): Promise<User>;
+  updateUser(
+    storeId: number,
+    id: number,
+    input: UpdateUserInput,
+    actorId: number
+  ): Promise<User>;
+  deleteUser(storeId: number, id: number, actorId: number): Promise<void>;
 
   // Security / Rate Limiting
   checkRateLimit(
@@ -47,63 +63,110 @@ export interface DatabaseAdapter {
   ): Promise<RateLimitResult>;
 
   // Categories
-  listCategories(): Promise<CategoryItem[]>;
-  createCategory(name: string): Promise<CategoryItem>;
-  deleteCategory(slug: string): Promise<void>;
+  listCategories(storeId: number): Promise<CategoryItem[]>;
+  createCategory(storeId: number, name: string): Promise<CategoryItem>;
+  deleteCategory(storeId: number, slug: string): Promise<void>;
 
   // Menus
-  listMenus(includeInactive?: boolean, includeArchived?: boolean): Promise<Menu[]>;
-  createMenu(input: CreateMenuInput, actor: SessionUser): Promise<Menu>;
-  updateMenu(id: number, input: UpdateMenuInput): Promise<Menu>;
-  deleteMenu(id: number): Promise<void>;
-  reorderMenus(orderedIds: number[]): Promise<void>;
+  listMenus(
+    storeId: number,
+    includeInactive?: boolean,
+    includeArchived?: boolean
+  ): Promise<Menu[]>;
+  createMenu(
+    storeId: number,
+    input: CreateMenuInput,
+    actor: SessionUser
+  ): Promise<Menu>;
+  updateMenu(
+    storeId: number,
+    id: number,
+    input: UpdateMenuInput
+  ): Promise<Menu>;
+  deleteMenu(storeId: number, id: number): Promise<void>;
+  reorderMenus(storeId: number, orderedIds: number[]): Promise<void>;
 
   // Stock
-  adjustStock(input: AdjustStockInput, actor: SessionUser): Promise<Menu>;
-  adjustStockBatch(inputs: AdjustStockInput[], actor: SessionUser): Promise<Menu[]>;
+  adjustStock(
+    storeId: number,
+    input: AdjustStockInput,
+    actor: SessionUser
+  ): Promise<Menu>;
+  adjustStockBatch(
+    storeId: number,
+    inputs: AdjustStockInput[],
+    actor: SessionUser
+  ): Promise<Menu[]>;
   setDailyOpeningStock(
+    storeId: number,
     items: SetOpeningStockItem[],
     actor: SessionUser
   ): Promise<Menu[]>;
-  listStockLogs(limit?: number): Promise<StockLog[]>;
+  listStockLogs(storeId: number, limit?: number): Promise<StockLog[]>;
 
   // Orders
-  createOrder(input: CreateOrderInput, actor: SessionUser): Promise<Order>;
-  listOrders(filters?: {
-    dateFrom?: string;
-    dateTo?: string;
-    status?: OrderStatus | "all";
-    limit?: number;
-  }): Promise<Order[]>;
-  getOrderById(id: number): Promise<Order | null>;
-  cancelOrder(id: number, reason: string, actor: SessionUser): Promise<Order>;
+  createOrder(
+    storeId: number,
+    input: CreateOrderInput,
+    actor: SessionUser
+  ): Promise<Order>;
+  listOrders(
+    storeId: number,
+    filters?: {
+      dateFrom?: string;
+      dateTo?: string;
+      status?: OrderStatus | "all";
+      limit?: number;
+    }
+  ): Promise<Order[]>;
+  getOrderById(storeId: number, id: number): Promise<Order | null>;
+  cancelOrder(
+    storeId: number,
+    id: number,
+    reason: string,
+    actor: SessionUser
+  ): Promise<Order>;
 
   // Reports & Settings
-  getSalesReport(dateFrom: string, dateTo: string): Promise<SalesReport>;
-  getSettings(): Promise<StoreSettings>;
-  updateSettings(settings: Partial<StoreSettings>): Promise<StoreSettings>;
+  getSalesReport(
+    storeId: number,
+    dateFrom: string,
+    dateTo: string
+  ): Promise<SalesReport>;
+  getSettings(storeId: number): Promise<StoreSettings>;
+  updateSettings(
+    storeId: number,
+    settings: Partial<StoreSettings>
+  ): Promise<StoreSettings>;
 
   // Shifts (Buka / Tutup Kasir)
-  getActiveShift(): Promise<Shift | null>;
-  getLastClosedShift(): Promise<Shift | null>;
-  listShifts(limit?: number): Promise<Shift[]>;
-  openShift(input: OpenShiftInput, actor: SessionUser): Promise<Shift>;
+  getActiveShift(storeId: number): Promise<Shift | null>;
+  getLastClosedShift(storeId: number): Promise<Shift | null>;
+  listShifts(storeId: number, limit?: number): Promise<Shift[]>;
+  openShift(
+    storeId: number,
+    input: OpenShiftInput,
+    actor: SessionUser
+  ): Promise<Shift>;
   addCashMovement(
+    storeId: number,
     shiftId: number,
     input: CreateCashMovementInput,
     actor: SessionUser
   ): Promise<ShiftCashMovement>;
   closeShift(
+    storeId: number,
     shiftId: number,
     input: CloseShiftInput,
     actor: SessionUser
   ): Promise<Shift>;
   addShiftAdjustment(
+    storeId: number,
     shiftId: number,
     input: CreateShiftAdjustmentInput,
     actor: SessionUser
   ): Promise<ShiftAdjustment>;
 
-  // Demo Maintenance
+  // Demo Maintenance (Store #1 only)
   resetDemoData(): Promise<void>;
 }

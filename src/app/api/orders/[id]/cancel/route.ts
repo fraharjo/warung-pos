@@ -38,7 +38,7 @@ export async function POST(
       reason = "";
     }
 
-    const order = await getDb().cancelOrder(orderId, reason, admin);
+    const order = await getDb().cancelOrder(admin.storeId, orderId, reason, admin);
     return NextResponse.json({ order });
   } catch (err) {
     return handleApiError(err);

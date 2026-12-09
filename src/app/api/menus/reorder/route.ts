@@ -8,7 +8,7 @@ import { parseJsonBody } from "@/lib/validation";
 export async function POST(request: Request) {
   try {
     verifySameOrigin(request);
-    await requireAdmin();
+    const admin = await requireAdmin();
     const body = await parseJsonBody(request);
     if (!Array.isArray(body.orderedIds) || body.orderedIds.length > 500) {
       throw new AppError("Daftar urutan menu tidak valid", 400);
@@ -17,8 +17,8 @@ export async function POST(request: Request) {
     if (orderedIds.some((id) => !Number.isInteger(id) || id <= 0)) {
       throw new AppError("ID menu pada urutan tidak valid", 400);
     }
-    await getDb().reorderMenus(orderedIds);
-    const menus = await getDb().listMenus(true);
+    await getDb().reorderMenus(admin.storeId, orderedIds);
+    const menus = await getDb().listMenus(admin.storeId, true);
     return NextResponse.json({ menus });
   } catch (err) {
     return handleApiError(err);

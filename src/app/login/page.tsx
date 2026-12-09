@@ -7,7 +7,7 @@ export default async function LoginPage() {
   let storeName = "Warung POS";
   let storeLogo = "";
   try {
-    const settings = await getDb().getSettings();
+    const settings = await getDb().getSettings(1);
     if (settings.storeName?.trim()) {
       storeName = settings.storeName;
     }

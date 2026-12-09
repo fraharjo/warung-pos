@@ -8,8 +8,8 @@ import { parseJsonBody } from "@/lib/validation";
 
 export async function GET() {
   try {
-    await requireAuth();
-    const categories = await getDb().listCategories();
+    const session = await requireAuth();
+    const categories = await getDb().listCategories(session.storeId);
     return NextResponse.json({ categories });
   } catch (err) {
     return handleApiError(err);
@@ -19,10 +19,10 @@ export async function GET() {
 export async function POST(request: Request) {
   try {
     verifySameOrigin(request);
-    await requireAdmin();
+    const admin = await requireAdmin();
     const db = getDb();
-    if (isDemoMode()) {
-      const existing = await db.listCategories();
+    if (isDemoMode(admin.storeId)) {
+      const existing = await db.listCategories(admin.storeId);
       if (existing.length >= DEMO_LIMITS.maxCategories) {
         throw new AppError(
           `Mode Demo: maksimal ${DEMO_LIMITS.maxCategories} kategori.`,
@@ -32,7 +32,7 @@ export async function POST(request: Request) {
     }
     const body = await parseJsonBody(request);
     const name = typeof body.name === "string" ? body.name : "";
-    const category = await db.createCategory(name);
+    const category = await db.createCategory(admin.storeId, name);
     return NextResponse.json({ category }, { status: 201 });
   } catch (err) {
     return handleApiError(err);

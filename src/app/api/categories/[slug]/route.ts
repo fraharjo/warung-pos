@@ -9,9 +9,9 @@ export async function DELETE(
 ) {
   try {
     verifySameOrigin(request);
-    await requireAdmin();
+    const admin = await requireAdmin();
     const { slug } = await context.params;
-    await getDb().deleteCategory(decodeURIComponent(slug));
+    await getDb().deleteCategory(admin.storeId, decodeURIComponent(slug));
     return NextResponse.json({ ok: true });
   } catch (err) {
     return handleApiError(err);

@@ -33,15 +33,26 @@ export async function POST(request: Request) {
     const db = getDb();
     const user = await db.findUserByUsername(username);
     if (!user || !verifyPassword(password, user.passwordHash)) {
-      throw new AppError("Username atau password salah", 401);
+      throw new AppError("Username / email atau password salah", 401);
     }
     if (user.isActive === false) {
       throw new AppError("Akun ini sedang dinonaktifkan oleh Admin", 403);
     }
+    if (user.role !== "superadmin") {
+      const store = await db.getStoreById(user.storeId);
+      if (!store || store.isActive === false) {
+        throw new AppError(
+          "Warung ini sedang dinonaktifkan. Hubungi pengelola platform.",
+          403
+        );
+      }
+    }
 
     const sessionUser = {
       userId: user.id,
+      storeId: user.storeId,
       username: user.username,
+      email: user.email || undefined,
       name: user.name,
       role: user.role,
     };

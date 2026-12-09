@@ -19,7 +19,7 @@ export async function POST(
     }
     const body = await parseJsonBody(request);
     const input = validateShiftAdjustmentInput(body);
-    const adjustment = await getDb().addShiftAdjustment(shiftId, input, admin);
+    const adjustment = await getDb().addShiftAdjustment(admin.storeId, shiftId, input, admin);
     return NextResponse.json({ adjustment }, { status: 201 });
   } catch (err) {
     return handleApiError(err);

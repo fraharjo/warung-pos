@@ -20,8 +20,8 @@ export async function POST(
     const body = await parseJsonBody(request);
     const input = validateCashMovementInput(body);
     const db = getDb();
-    const movement = await db.addCashMovement(shiftId, input, user);
-    const activeShift = await db.getActiveShift();
+    const movement = await db.addCashMovement(user.storeId, shiftId, input, user);
+    const activeShift = await db.getActiveShift(user.storeId);
     return NextResponse.json({ movement, shift: activeShift }, { status: 201 });
   } catch (err) {
     return handleApiError(err);

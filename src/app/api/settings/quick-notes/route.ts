@@ -7,10 +7,10 @@ import { parseJsonBody, validateQuickNotes } from "@/lib/validation";
 export async function PATCH(request: Request) {
   try {
     verifySameOrigin(request);
-    await requireAuth();
+    const session = await requireAuth();
     const body = await parseJsonBody(request);
     const quickNotes = validateQuickNotes(body.quickNotes);
-    const settings = await getDb().updateSettings({ quickNotes });
+    const settings = await getDb().updateSettings(session.storeId, { quickNotes });
     return NextResponse.json({ quickNotes: settings.quickNotes, settings });
   } catch (err) {
     return handleApiError(err);

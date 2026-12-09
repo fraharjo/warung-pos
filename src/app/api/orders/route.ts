@@ -19,19 +19,18 @@ export async function GET(request: Request) {
     const { searchParams } = new URL(request.url);
     const today = getTodayWIB();
 
+    const isAdminLike = user.role === "admin" || user.role === "superadmin";
     // Kasir hanya bisa lihat pesanan hari ini; Admin bisa filter rentang tanggal bebas
-    const dateFrom =
-      user.role === "admin"
-        ? validateDateParam(searchParams.get("dateFrom"), today)
-        : today;
-    const dateTo =
-      user.role === "admin"
-        ? validateDateParam(searchParams.get("dateTo"), today)
-        : today;
+    const dateFrom = isAdminLike
+      ? validateDateParam(searchParams.get("dateFrom"), today)
+      : today;
+    const dateTo = isAdminLike
+      ? validateDateParam(searchParams.get("dateTo"), today)
+      : today;
     const statusParam = validateOrderStatus(searchParams.get("status"));
     const limit = clampLimit(searchParams.get("limit"), 200, 1, 500);
 
-    const orders = await getDb().listOrders({
+    const orders = await getDb().listOrders(user.storeId, {
       dateFrom,
       dateTo,
       status: statusParam,
@@ -58,7 +57,7 @@ export async function POST(request: Request) {
 
     const body = await parseJsonBody(request);
     const input = validateCreateOrderInput(body);
-    const order = await getDb().createOrder(input, user);
+    const order = await getDb().createOrder(user.storeId, input, user);
     return NextResponse.json({ order }, { status: 201 });
   } catch (err) {
     return handleApiError(err);

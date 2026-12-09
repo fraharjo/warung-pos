@@ -3,10 +3,8 @@
 import { Info } from "lucide-react";
 import { isDemoMode } from "@/lib/demo";
 
-const IS_DEMO_MODE = isDemoMode();
-
-export function DemoBanner() {
-  if (!IS_DEMO_MODE) return null;
+export function DemoBanner({ storeId }: { storeId?: number }) {
+  if (!isDemoMode(storeId)) return null;
 
   return (
     <div className="print:hidden w-full bg-amber-50 border-b border-amber-200 text-amber-950">

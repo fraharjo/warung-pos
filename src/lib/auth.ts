@@ -83,7 +83,9 @@ function parseSessionToken(
     return {
       user: {
         userId: payload.userId,
+        storeId: typeof payload.storeId === "number" && payload.storeId > 0 ? payload.storeId : 1,
         username: payload.username,
+        email: typeof payload.email === "string" ? payload.email : undefined,
         name: payload.name,
         role: payload.role,
       },
@@ -106,11 +108,17 @@ export async function getSession(): Promise<SessionUser | null> {
   const parsed = parseSessionToken(token);
   if (!parsed) return null;
 
-  // Validasi ke database agar akun yang dinonaktifkan, dihapus, berubah role, atau ganti password langsung logout
+  // Validasi ke database agar akun yang dinonaktifkan, dihapus, berubah role, ganti password, atau warungnya dinonaktifkan langsung logout
   const { getDb } = await import("./db");
-  const dbUser = await getDb().findUserById(parsed.user.userId);
+  const db = getDb();
+  const dbUser = await db.findUserById(parsed.user.userId);
   if (!dbUser || dbUser.isActive === false) return null;
   if (dbUser.role !== parsed.user.role) return null;
+
+  if (dbUser.role !== "superadmin") {
+    const store = await db.getStoreById(dbUser.storeId);
+    if (!store || store.isActive === false) return null;
+  }
 
   if (dbUser.passwordChangedAt) {
     const changedAtMs = new Date(dbUser.passwordChangedAt).getTime();
@@ -121,7 +129,9 @@ export async function getSession(): Promise<SessionUser | null> {
 
   return {
     userId: dbUser.id,
+    storeId: dbUser.storeId,
     username: dbUser.username,
+    email: dbUser.email || undefined,
     name: dbUser.name,
     role: dbUser.role,
   };

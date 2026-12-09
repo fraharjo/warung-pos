@@ -8,6 +8,12 @@ export const DEFAULT_CATEGORIES: CategoryItem[] = [
   { slug: "lainnya", name: "Lainnya", sortOrder: 4 },
 ];
 
+export const STARTER_CATEGORIES: CategoryItem[] = [
+  { slug: "makanan", name: "Makanan", sortOrder: 1 },
+  { slug: "minuman", name: "Minuman", sortOrder: 2 },
+  { slug: "lainnya", name: "Lainnya", sortOrder: 3 },
+];
+
 export const DEFAULT_QUICK_NOTES: string[] = [
   "Pedas",
   "Tidak Pedas",

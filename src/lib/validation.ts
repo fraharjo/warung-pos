@@ -13,6 +13,7 @@ import type {
   OrderStatus,
   PaymentMethod,
   PlatformConfig,
+  RegisterStoreInput,
   SetOpeningStockItem,
   StoreSettings,
   UpdateMenuInput,
@@ -21,6 +22,7 @@ import type {
 } from "./types";
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const IMAGE_DATA_URL_RE =
   /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/;
 
@@ -119,12 +121,58 @@ export function validateLoginInput(body: Record<string, unknown>): {
   const username = typeof body.username === "string" ? body.username.trim() : "";
   const password = typeof body.password === "string" ? body.password : "";
   if (!username || !password) {
-    throw new AppError("Username dan password wajib diisi", 400);
+    throw new AppError("Username / email dan password wajib diisi", 400);
   }
-  if (username.length > 40 || password.length > 128) {
-    throw new AppError("Username maksimal 40 karakter dan password maksimal 128 karakter", 400);
+  if (username.length > 120 || password.length > 128) {
+    throw new AppError("Username / email maksimal 120 karakter dan password maksimal 128 karakter", 400);
   }
   return { username, password };
+}
+
+export function validateRegisterStoreInput(
+  body: Record<string, unknown>
+): RegisterStoreInput {
+  const storeName =
+    typeof body.storeName === "string" ? body.storeName.trim() : "";
+  const ownerName =
+    typeof body.ownerName === "string" ? body.ownerName.trim() : "";
+  const email =
+    typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+  const username =
+    typeof body.username === "string" ? body.username.trim() : "";
+  const password = typeof body.password === "string" ? body.password : "";
+  const seedSampleMenus = Boolean(body.seedSampleMenus);
+
+  if (!storeName || storeName.length < 2 || storeName.length > 80) {
+    throw new AppError("Nama warung/usaha harus 2–80 karakter", 400);
+  }
+  if (!ownerName || ownerName.length < 2 || ownerName.length > 80) {
+    throw new AppError("Nama pemilik harus 2–80 karakter", 400);
+  }
+  if (!email || email.length > 120 || !EMAIL_RE.test(email)) {
+    throw new AppError("Format email tidak valid", 400);
+  }
+  if (!username || username.length < 3 || username.length > 40) {
+    throw new AppError("Username harus 3–40 karakter", 400);
+  }
+  if (!/^[a-zA-Z0-9._-]+$/.test(username)) {
+    throw new AppError(
+      "Username hanya boleh huruf, angka, titik, garis bawah, atau strip",
+      400
+    );
+  }
+  if (!password || password.length < 4 || password.length > 128) {
+    throw new AppError("Password harus 4–128 karakter", 400);
+  }
+
+  return {
+    storeName,
+    ownerName,
+    email,
+    username,
+    password,
+    seedSampleMenus,
+  };
 }
 
 export function validateCreateOrderInput(
@@ -482,6 +530,8 @@ export function validateCreateUserInput(
   body: Record<string, unknown>
 ): CreateUserInput {
   const username = typeof body.username === "string" ? body.username.trim() : "";
+  const email =
+    typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
   const name = typeof body.name === "string" ? body.name.trim() : "";
   const password = typeof body.password === "string" ? body.password : "";
   const role = body.role;
@@ -492,6 +542,9 @@ export function validateCreateUserInput(
   if (!/^[a-zA-Z0-9._-]+$/.test(username)) {
     throw new AppError("Username hanya boleh huruf, angka, titik, garis bawah, atau strip", 400);
   }
+  if (email && (email.length > 120 || !EMAIL_RE.test(email))) {
+    throw new AppError("Format email tidak valid", 400);
+  }
   if (!name || name.length > 80) {
     throw new AppError("Nama lengkap wajib diisi (maksimal 80 karakter)", 400);
   }
@@ -501,7 +554,7 @@ export function validateCreateUserInput(
   if (role !== "admin" && role !== "kasir") {
     throw new AppError("Role harus admin atau kasir", 400);
   }
-  return { username, name, password, role: role as UserRole };
+  return { username, email, name, password, role: role as UserRole };
 }
 
 export function validateUpdateUserInput(
@@ -513,6 +566,13 @@ export function validateUpdateUserInput(
       throw new AppError("Nama lengkap tidak valid (maksimal 80 karakter)", 400);
     }
     out.name = body.name.trim();
+  }
+  if (body.email !== undefined) {
+    const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+    if (email && (email.length > 120 || !EMAIL_RE.test(email))) {
+      throw new AppError("Format email tidak valid", 400);
+    }
+    out.email = email;
   }
   if (body.role !== undefined) {
     if (body.role !== "admin" && body.role !== "kasir") {

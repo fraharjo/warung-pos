@@ -1,4 +1,28 @@
-export type UserRole = "admin" | "kasir";
+export type UserRole = "superadmin" | "admin" | "kasir";
+
+export interface Store {
+  id: number;
+  name: string;
+  slug: string;
+  isActive: boolean;
+  isDemo: boolean;
+  createdAt: string;
+  ownerName?: string;
+  ownerEmail?: string;
+  usersCount?: number;
+  menusCount?: number;
+  ordersCount?: number;
+  totalRevenue?: number;
+}
+
+export interface RegisterStoreInput {
+  storeName: string;
+  ownerName: string;
+  email: string;
+  username: string;
+  password: string;
+  seedSampleMenus?: boolean;
+}
 
 export type MenuCategory = string;
 
@@ -116,7 +140,9 @@ export type StockLogReason = "restock" | "sale" | "cancel" | "adjustment";
 
 export interface User {
   id: number;
+  storeId: number;
   username: string;
+  email: string;
   name: string;
   role: UserRole;
   isActive: boolean;
@@ -130,7 +156,9 @@ export interface UserRecord extends User {
 
 export interface SessionUser {
   userId: number;
+  storeId: number;
   username: string;
+  email?: string;
   name: string;
   role: UserRole;
 }
@@ -339,6 +367,7 @@ export interface SetOpeningStockItem {
 
 export interface CreateUserInput {
   username: string;
+  email?: string;
   name: string;
   password: string;
   role: UserRole;
@@ -346,6 +375,7 @@ export interface CreateUserInput {
 
 export interface UpdateUserInput {
   name?: string;
+  email?: string;
   password?: string;
   role?: UserRole;
   isActive?: boolean;

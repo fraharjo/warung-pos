@@ -444,7 +444,7 @@ export function PosClient({
   async function syncOfflineOrders(silent = false) {
     if (syncingRef.current) return;
     if (typeof navigator !== "undefined" && !navigator.onLine) return;
-    const queued = await listOfflineOrders();
+    const queued = await listOfflineOrders(user.storeId);
     setPendingOfflineCount(queued.length);
     if (queued.length === 0) return;
 
@@ -475,7 +475,7 @@ export function PosClient({
         }
       }
 
-      const remaining = await listOfflineOrders();
+      const remaining = await listOfflineOrders(user.storeId);
       setPendingOfflineCount(remaining.length);
 
       if (syncedCount > 0) {
@@ -496,7 +496,7 @@ export function PosClient({
   useEffect(() => {
     if (typeof window === "undefined") return;
     setIsOnline(navigator.onLine);
-    listOfflineOrders().then((list) => {
+    listOfflineOrders(user.storeId).then((list) => {
       setPendingOfflineCount(list.length);
       if (navigator.onLine && list.length > 0) {
         syncOfflineOrders(true);
@@ -804,8 +804,8 @@ export function PosClient({
     };
 
     async function saveLocallyOffline() {
-      const queued = await enqueueOfflineOrder(orderPayload);
-      const remaining = await listOfflineOrders();
+      const queued = await enqueueOfflineOrder(orderPayload, user.storeId);
+      const remaining = await listOfflineOrders(user.storeId);
       setPendingOfflineCount(remaining.length);
 
       const localOrder: Order = {
@@ -931,7 +931,7 @@ export function PosClient({
   if (shiftEnabled && !activeShift && !closedShiftReport) {
     return (
       <>
-        <DemoBanner />
+        <DemoBanner storeId={user.storeId} />
         <OpenShiftModal
           user={user}
           storeName={settings.storeName}
@@ -969,7 +969,7 @@ export function PosClient({
       }`}
     >
       {/* Top Navbar */}
-      <DemoBanner />
+      <DemoBanner storeId={user.storeId} />
       {!isOnline && (
         <div
           role="status"
@@ -1006,12 +1006,16 @@ export function PosClient({
               type="button"
               onClick={async () => {
                 await refreshData();
-                setForceCloseMode(user.role === "admin");
+                setForceCloseMode(
+                  user.role === "admin" || user.role === "superadmin"
+                );
                 setShowCloseShiftModal(true);
               }}
               className="px-3 py-1 rounded-md bg-red-700 hover:bg-red-800 text-white font-bold cursor-pointer"
             >
-              {user.role === "admin" ? "Tutup paksa" : "Tutup kasir"}
+              {user.role === "admin" || user.role === "superadmin"
+                ? "Tutup paksa"
+                : "Tutup kasir"}
             </button>
           </div>
         </div>
@@ -1190,7 +1194,7 @@ export function PosClient({
               />
             </button>
 
-            {user.role === "admin" && (
+            {(user.role === "admin" || user.role === "superadmin") && (
               <Link
                 href="/admin"
                 className="min-h-[40px] flex items-center gap-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-semibold px-3.5 py-2 transition whitespace-nowrap"

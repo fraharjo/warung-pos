@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import {
   Lock,
   User,
@@ -43,9 +44,13 @@ export function LoginForm({ storeName, storeLogo }: LoginFormProps) {
     const nextErrors: { username?: string; password?: string } = {};
     const trimmedUser = username.trim();
     if (!trimmedUser) {
-      nextErrors.username = "Username wajib diisi.";
-    } else if (trimmedUser.length < 3 || trimmedUser.length > 40) {
-      nextErrors.username = "Username harus 3–40 karakter.";
+      nextErrors.username = "Username atau email wajib diisi.";
+    } else if (trimmedUser.length < 3 || trimmedUser.length > 120) {
+      nextErrors.username = "Username / email harus 3–120 karakter.";
+    } else if (trimmedUser.includes("@")) {
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedUser)) {
+        nextErrors.username = "Format email tidak valid.";
+      }
     } else if (!/^[a-zA-Z0-9._-]+$/.test(trimmedUser)) {
       nextErrors.username =
         "Username hanya boleh huruf, angka, titik, garis bawah, atau strip.";
@@ -73,7 +78,12 @@ export function LoginForm({ storeName, storeLogo }: LoginFormProps) {
         setLoading(false);
         return;
       }
-      const target = data.user.role === "admin" ? "/admin" : "/pos";
+      const target =
+        data.user.role === "superadmin"
+          ? "/superadmin"
+          : data.user.role === "admin"
+          ? "/admin"
+          : "/pos";
       window.location.assign(target);
     } catch {
       setError("Tidak dapat terhubung ke server. Periksa koneksi lalu coba lagi.");
@@ -129,7 +139,7 @@ export function LoginForm({ storeName, storeLogo }: LoginFormProps) {
                 htmlFor="username"
                 className="block text-sm font-semibold text-slate-800 mb-1.5"
               >
-                Username
+                Username atau Email
               </label>
               <div className="relative">
                 <User
@@ -140,16 +150,16 @@ export function LoginForm({ storeName, storeLogo }: LoginFormProps) {
                   id="username"
                   type="text"
                   autoComplete="username"
-                  maxLength={40}
+                  maxLength={120}
                   aria-invalid={Boolean(fieldErrors.username)}
                   value={username}
                   onChange={(e) => {
-                    setUsername(e.target.value.replace(/[^a-zA-Z0-9._-]/g, ""));
+                    setUsername(e.target.value.replace(/\s/g, ""));
                     if (fieldErrors.username) {
                       setFieldErrors((prev) => ({ ...prev, username: undefined }));
                     }
                   }}
-                  placeholder="Masukkan username"
+                  placeholder="Masukkan username atau email"
                   className={`w-full rounded-lg border bg-white pl-10 pr-4 py-3 text-sm text-slate-900 placeholder:text-slate-500 transition ${
                     fieldErrors.username
                       ? "border-red-600 focus:border-red-600"
@@ -235,6 +245,16 @@ export function LoginForm({ storeName, storeLogo }: LoginFormProps) {
               )}
             </button>
           </form>
+
+          <div className="mt-5 pt-4 border-t border-slate-200 text-center text-xs text-slate-600">
+            Belum punya akun warung?{" "}
+            <Link
+              href="/register"
+              className="font-bold text-blue-700 hover:text-blue-800 hover:underline"
+            >
+              Daftar Warung Baru
+            </Link>
+          </div>
 
           {SHOW_DEMO_ACCOUNTS && (
             <details

@@ -13,14 +13,17 @@ export async function GET(request: Request) {
     const user = await requireAuth();
     const { searchParams } = new URL(request.url);
     const includeHistory =
-      searchParams.get("includeHistory") === "true" && user.role === "admin";
+      searchParams.get("includeHistory") === "true" &&
+      (user.role === "admin" || user.role === "superadmin");
     const limit = clampLimit(searchParams.get("limit"), 30, 1, 100);
     const db = getDb();
 
     const [activeShift, lastClosedShift, shifts] = await Promise.all([
-      db.getActiveShift(),
-      db.getLastClosedShift(),
-      includeHistory ? db.listShifts(limit) : Promise.resolve(undefined),
+      db.getActiveShift(user.storeId),
+      db.getLastClosedShift(user.storeId),
+      includeHistory
+        ? db.listShifts(user.storeId, limit)
+        : Promise.resolve(undefined),
     ]);
 
     return NextResponse.json({
@@ -39,7 +42,7 @@ export async function POST(request: Request) {
     const user = await requireAuth();
     const body = await parseJsonBody(request);
     const input = validateOpenShiftInput(body);
-    const shift = await getDb().openShift(input, user);
+    const shift = await getDb().openShift(user.storeId, input, user);
     return NextResponse.json({ shift }, { status: 201 });
   } catch (err) {
     return handleApiError(err);

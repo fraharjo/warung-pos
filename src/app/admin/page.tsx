@@ -11,23 +11,24 @@ export default async function AdminPage() {
   if (!session) {
     redirect("/login");
   }
-  if (session.role !== "admin") {
+  if (session.role !== "admin" && session.role !== "superadmin") {
     redirect("/pos");
   }
 
   const db = getDb();
+  const storeId = session.storeId;
   const today = getTodayWIB();
 
   const [report, menus, stockLogs, orders, users, settings, categories, shifts] =
     await Promise.all([
-      db.getSalesReport(today, today),
-      db.listMenus(true, true),
-      db.listStockLogs(200),
-      db.listOrders({ dateFrom: today, dateTo: today }),
-      db.listUsers(),
-      db.getSettings(),
-      db.listCategories(),
-      db.listShifts(50),
+      db.getSalesReport(storeId, today, today),
+      db.listMenus(storeId, true, true),
+      db.listStockLogs(storeId, 200),
+      db.listOrders(storeId, { dateFrom: today, dateTo: today }),
+      db.listUsers(storeId),
+      db.getSettings(storeId),
+      db.listCategories(storeId),
+      db.listShifts(storeId, 50),
     ]);
 
   return (

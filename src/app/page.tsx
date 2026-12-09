@@ -6,6 +6,9 @@ export default async function HomePage() {
   if (!session) {
     redirect("/login");
   }
+  if (session.role === "superadmin") {
+    redirect("/superadmin");
+  }
   if (session.role === "admin") {
     redirect("/admin");
   }

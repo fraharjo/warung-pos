@@ -12,13 +12,13 @@ import {
 
 export async function GET(request: Request) {
   try {
-    await requireAdmin();
+    const admin = await requireAdmin();
     const { searchParams } = new URL(request.url);
     const limit = clampLimit(searchParams.get("limit"), 50, 10, 200);
     const db = getDb();
     const [menus, logs] = await Promise.all([
-      db.listMenus(true),
-      db.listStockLogs(limit),
+      db.listMenus(admin.storeId, true),
+      db.listStockLogs(admin.storeId, limit),
     ]);
     return NextResponse.json({
       stockMenus: menus.filter((m) => m.trackStock),
@@ -38,7 +38,7 @@ export async function POST(request: Request) {
     const db = getDb();
     if (body.action === "set_opening") {
       const items = validateSetOpeningStockItems(body.items);
-      const updated = await db.setDailyOpeningStock(items, admin);
+      const updated = await db.setDailyOpeningStock(admin.storeId, items, admin);
       return NextResponse.json({ menus: updated });
     }
 
@@ -47,12 +47,12 @@ export async function POST(request: Request) {
         throw new AppError("Jumlah item stok tidak valid", 400);
       }
       const items = body.items.map(validateAdjustStockInput);
-      const updated = await db.adjustStockBatch(items, admin);
+      const updated = await db.adjustStockBatch(admin.storeId, items, admin);
       return NextResponse.json({ menus: updated });
     }
 
     const input = validateAdjustStockInput(body);
-    const updated = await db.adjustStock(input, admin);
+    const updated = await db.adjustStock(admin.storeId, input, admin);
     return NextResponse.json({ menu: updated });
   } catch (err) {
     return handleApiError(err);

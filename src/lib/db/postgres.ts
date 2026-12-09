@@ -30,6 +30,7 @@ import type {
   OrderStatus,
   PaymentMethod,
   PlatformConfig,
+  RegisterStoreInput,
   SalesReport,
   SessionUser,
   SetOpeningStockItem,
@@ -39,6 +40,7 @@ import type {
   ShiftStatus,
   StockLog,
   StockLogReason,
+  Store,
   StoreSettings,
   UpdateMenuInput,
   UpdateUserInput,
@@ -60,6 +62,7 @@ import {
   DEFAULT_MENUS,
   DEFAULT_QUICK_NOTES,
   DEFAULT_STORE_SETTINGS,
+  STARTER_CATEGORIES,
 } from "./seed";
 
 function isLocalPostgres(url: string): boolean {
@@ -173,7 +176,9 @@ function mapMenuRow(row: Record<string, unknown>): Menu {
 function mapUserRow(row: Record<string, unknown>): User {
   return {
     id: Number(row.id),
+    storeId: Number(row.store_id || 1),
     username: String(row.username),
+    email: row.email ? String(row.email) : "",
     name: String(row.name),
     role: String(row.role) as UserRole,
     isActive: row.is_active === undefined ? true : Boolean(row.is_active),
@@ -181,8 +186,25 @@ function mapUserRow(row: Record<string, unknown>): User {
   };
 }
 
+function mapStoreRow(row: Record<string, unknown>): Store {
+  return {
+    id: Number(row.id),
+    name: String(row.name),
+    slug: String(row.slug),
+    isActive: row.is_active === undefined ? true : Boolean(row.is_active),
+    isDemo: Boolean(row.is_demo),
+    createdAt: new Date(String(row.created_at)).toISOString(),
+    ownerName: row.owner_name ? String(row.owner_name) : undefined,
+    ownerEmail: row.owner_email ? String(row.owner_email) : undefined,
+    usersCount: row.users_count !== undefined ? Number(row.users_count) : undefined,
+    menusCount: row.menus_count !== undefined ? Number(row.menus_count) : undefined,
+    ordersCount: row.orders_count !== undefined ? Number(row.orders_count) : undefined,
+    totalRevenue: row.total_revenue !== undefined ? Number(row.total_revenue) : undefined,
+  };
+}
+
 export class PostgresDatabase implements DatabaseAdapter {
-  readonly adapterVersion = 17;
+  readonly adapterVersion = 18;
   private pool: Pool;
   private initPromise: Promise<void> | null = null;
 
@@ -373,31 +395,94 @@ export class PostgresDatabase implements DatabaseAdapter {
           reset_at TIMESTAMPTZ NOT NULL
         );
 
+        -- Multi-Tenant Stores & Isolation
+        CREATE TABLE IF NOT EXISTS stores (
+          id SERIAL PRIMARY KEY,
+          name TEXT NOT NULL,
+          slug TEXT NOT NULL UNIQUE,
+          is_active BOOLEAN NOT NULL DEFAULT TRUE,
+          is_demo BOOLEAN NOT NULL DEFAULT FALSE,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+
+        INSERT INTO stores (id, name, slug, is_active, is_demo)
+        VALUES (1, 'Warung POS', 'warung-pos', TRUE, TRUE)
+        ON CONFLICT (id) DO NOTHING;
+
+        SELECT setval(
+          pg_get_serial_sequence('stores', 'id'),
+          GREATEST((SELECT COALESCE(MAX(id), 1) FROM stores), 1)
+        );
+
+        ALTER TABLE store_settings DROP CONSTRAINT IF EXISTS store_settings_id_check;
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS store_id INTEGER NOT NULL DEFAULT 1;
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT NOT NULL DEFAULT '';
+        ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check;
+        ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('superadmin', 'admin', 'kasir'));
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_unique ON users (LOWER(email)) WHERE email <> '';
+
+        ALTER TABLE categories ADD COLUMN IF NOT EXISTS store_id INTEGER NOT NULL DEFAULT 1;
+        DO $$
+        BEGIN
+          IF EXISTS (
+            SELECT 1 FROM information_schema.table_constraints
+            WHERE table_name = 'categories' AND constraint_type = 'PRIMARY KEY'
+          ) AND (
+            SELECT COUNT(*) FROM information_schema.key_column_usage
+            WHERE table_name = 'categories'
+              AND constraint_name = (
+                SELECT constraint_name FROM information_schema.table_constraints
+                WHERE table_name = 'categories' AND constraint_type = 'PRIMARY KEY'
+                LIMIT 1
+              )
+          ) = 1 THEN
+            ALTER TABLE categories DROP CONSTRAINT categories_pkey;
+            ALTER TABLE categories ADD PRIMARY KEY (store_id, slug);
+          END IF;
+        END $$;
+
+        ALTER TABLE menus ADD COLUMN IF NOT EXISTS store_id INTEGER NOT NULL DEFAULT 1;
+        ALTER TABLE orders ADD COLUMN IF NOT EXISTS store_id INTEGER NOT NULL DEFAULT 1;
+        ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_order_number_key;
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_store_order_number ON orders(store_id, order_number);
+        ALTER TABLE stock_logs ADD COLUMN IF NOT EXISTS store_id INTEGER NOT NULL DEFAULT 1;
+        ALTER TABLE shifts ADD COLUMN IF NOT EXISTS store_id INTEGER NOT NULL DEFAULT 1;
+
+        CREATE INDEX IF NOT EXISTS idx_users_store_id ON users(store_id);
+        CREATE INDEX IF NOT EXISTS idx_menus_store_id ON menus(store_id);
+        CREATE INDEX IF NOT EXISTS idx_orders_store_id ON orders(store_id);
+        CREATE INDEX IF NOT EXISTS idx_stock_logs_store_id ON stock_logs(store_id);
+        CREATE INDEX IF NOT EXISTS idx_shifts_store_id ON shifts(store_id);
+
         CREATE INDEX IF NOT EXISTS idx_orders_created_at ON orders(created_at DESC);
         CREATE INDEX IF NOT EXISTS idx_order_items_order_id ON order_items(order_id);
         CREATE INDEX IF NOT EXISTS idx_stock_logs_created_at ON stock_logs(created_at DESC);
         CREATE INDEX IF NOT EXISTS idx_rate_limits_reset_at ON rate_limits(reset_at);
       `);
 
-      // Seed default categories if empty
-      const catCount = await client.query("SELECT COUNT(*)::int AS count FROM categories");
+      // Seed default categories for Store #1 if empty
+      const catCount = await client.query(
+        "SELECT COUNT(*)::int AS count FROM categories WHERE store_id = 1"
+      );
       if (Number(catCount.rows[0].count) === 0) {
         for (const c of DEFAULT_CATEGORIES) {
           await client.query(
-            `INSERT INTO categories (slug, name, sort_order)
-             VALUES ($1, $2, $3)
-             ON CONFLICT (slug) DO NOTHING`,
+            `INSERT INTO categories (store_id, slug, name, sort_order)
+             VALUES (1, $1, $2, $3)
+             ON CONFLICT (store_id, slug) DO NOTHING`,
             [c.slug, c.name, c.sortOrder]
           );
         }
       }
 
-      // Seed default users if empty
-      const userCount = await client.query("SELECT COUNT(*)::int AS count FROM users");
+      // Seed default users for Store #1 if empty
+      const userCount = await client.query(
+        "SELECT COUNT(*)::int AS count FROM users WHERE store_id = 1 AND role <> 'superadmin'"
+      );
       if (Number(userCount.rows[0].count) === 0) {
         await client.query(
-          `INSERT INTO users (username, name, role, password_hash)
-           VALUES ($1, $2, 'admin', $3), ($4, $5, 'kasir', $6)
+          `INSERT INTO users (store_id, username, email, name, role, password_hash)
+           VALUES (1, $1, '', $2, 'admin', $3), (1, $4, '', $5, 'kasir', $6)
            ON CONFLICT (username) DO NOTHING`,
           [
             "admin",
@@ -410,19 +495,38 @@ export class PostgresDatabase implements DatabaseAdapter {
         );
       }
 
-      // Seed default menus if empty
-      const menuCount = await client.query("SELECT COUNT(*)::int AS count FROM menus");
+      // Seed Super Admin if none exists
+      const saCount = await client.query(
+        "SELECT COUNT(*)::int AS count FROM users WHERE role = 'superadmin'"
+      );
+      if (Number(saCount.rows[0].count) === 0) {
+        const saUsername = (process.env.SUPERADMIN_USERNAME || "superadmin")
+          .trim()
+          .toLowerCase();
+        const saPassword = process.env.SUPERADMIN_PASSWORD || "superadmin123";
+        await client.query(
+          `INSERT INTO users (store_id, username, email, name, role, password_hash, is_active)
+           VALUES (1, $1, '', 'Super Admin', 'superadmin', $2, TRUE)
+           ON CONFLICT (username) DO NOTHING`,
+          [saUsername, hashPassword(saPassword)]
+        );
+      }
+
+      // Seed default menus for Store #1 if empty
+      const menuCount = await client.query(
+        "SELECT COUNT(*)::int AS count FROM menus WHERE store_id = 1"
+      );
       if (Number(menuCount.rows[0].count) === 0) {
         for (const m of DEFAULT_MENUS) {
           const inserted = await client.query(
-            `INSERT INTO menus (name, category, price, track_stock, stock, sort_order)
-             VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+            `INSERT INTO menus (store_id, name, category, price, track_stock, stock, sort_order)
+             VALUES (1, $1, $2, $3, $4, $5, $6) RETURNING id`,
             [m.name, m.category, m.price, m.trackStock, m.stock, m.sortOrder]
           );
           if (m.trackStock && m.stock > 0) {
             await client.query(
-              `INSERT INTO stock_logs (menu_id, menu_name, change_amount, stock_after, reason, note, created_by_name)
-               VALUES ($1, $2, $3, $4, 'restock', 'Stok awal sistem', 'Sistem')`,
+              `INSERT INTO stock_logs (store_id, menu_id, menu_name, change_amount, stock_after, reason, note, created_by_name)
+               VALUES (1, $1, $2, $3, $4, 'restock', 'Stok awal sistem', 'Sistem')`,
               [inserted.rows[0].id, m.name, m.stock, m.stock]
             );
           }
@@ -462,11 +566,166 @@ export class PostgresDatabase implements DatabaseAdapter {
     }
   }
 
-  async findUserByUsername(username: string): Promise<UserRecord | null> {
+  async registerStore(
+    input: RegisterStoreInput
+  ): Promise<{ store: Store; user: User }> {
+    return this.withTx(async (client) => {
+      const username = input.username.trim().toLowerCase();
+      const email = input.email.trim().toLowerCase();
+      const storeName = input.storeName.trim();
+      const ownerName = input.ownerName.trim();
+
+      const dupUser = await client.query(
+        "SELECT id, username, email FROM users WHERE LOWER(username) = LOWER($1) OR (email <> '' AND LOWER(email) = LOWER($2)) LIMIT 1",
+        [username, email]
+      );
+      if (dupUser.rows.length > 0) {
+        const row = dupUser.rows[0];
+        if (String(row.username).toLowerCase() === username) {
+          throw new AppError("Username sudah digunakan. Pilih username lain.", 409);
+        }
+        throw new AppError("Email sudah terdaftar. Silakan login atau pakai email lain.", 409);
+      }
+
+      const baseSlug = slugifyCategory(storeName) || "warung";
+      let slug = baseSlug;
+      const slugCheck = await client.query(
+        "SELECT 1 FROM stores WHERE slug = $1 LIMIT 1",
+        [slug]
+      );
+      if (slugCheck.rows.length > 0) {
+        slug = `${baseSlug}-${Math.floor(1000 + Math.random() * 9000)}`;
+      }
+
+      const storeRes = await client.query(
+        `INSERT INTO stores (name, slug, is_active, is_demo)
+         VALUES ($1, $2, TRUE, FALSE) RETURNING *`,
+        [storeName, slug]
+      );
+      const storeRow = storeRes.rows[0];
+      const storeId = Number(storeRow.id);
+
+      await client.query(
+        `INSERT INTO store_settings (
+           id, store_name, store_address, store_phone, receipt_footer,
+           quick_notes, platforms, blind_shift_close,
+           enable_shift, enable_stock, enable_ojol, enable_kitchen_ticket
+         )
+         VALUES ($1, $2, '', '', $3, $4, $5, FALSE, TRUE, TRUE, TRUE, FALSE)`,
+        [
+          storeId,
+          storeName,
+          DEFAULT_STORE_SETTINGS.receiptFooter,
+          JSON.stringify(DEFAULT_QUICK_NOTES),
+          JSON.stringify(DEFAULT_PLATFORMS),
+        ]
+      );
+
+      const userRes = await client.query(
+        `INSERT INTO users (store_id, username, email, name, role, password_hash, is_active)
+         VALUES ($1, $2, $3, $4, 'admin', $5, TRUE) RETURNING *`,
+        [storeId, username, email, ownerName, hashPassword(input.password)]
+      );
+
+      const cats = input.seedSampleMenus ? DEFAULT_CATEGORIES : STARTER_CATEGORIES;
+      for (const c of cats) {
+        await client.query(
+          `INSERT INTO categories (store_id, slug, name, sort_order)
+           VALUES ($1, $2, $3, $4)`,
+          [storeId, c.slug, c.name, c.sortOrder]
+        );
+      }
+
+      if (input.seedSampleMenus) {
+        for (const m of DEFAULT_MENUS) {
+          const inserted = await client.query(
+            `INSERT INTO menus (store_id, name, category, price, track_stock, stock, sort_order)
+             VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+            [storeId, m.name, m.category, m.price, m.trackStock, m.stock, m.sortOrder]
+          );
+          if (m.trackStock && m.stock > 0) {
+            await client.query(
+              `INSERT INTO stock_logs (store_id, menu_id, menu_name, change_amount, stock_after, reason, note, created_by_name)
+               VALUES ($1, $2, $3, $4, $5, 'restock', 'Stok awal contoh', 'Sistem')`,
+              [storeId, inserted.rows[0].id, m.name, m.stock, m.stock]
+            );
+          }
+        }
+      }
+
+      return {
+        store: mapStoreRow(storeRow),
+        user: mapUserRow(userRes.rows[0]),
+      };
+    });
+  }
+
+  async listStores(): Promise<Store[]> {
+    await this.ensureInitialized();
+    const res = await this.pool.query(`
+      SELECT
+        s.*,
+        (SELECT u.name FROM users u WHERE u.store_id = s.id AND u.role = 'admin' ORDER BY u.id ASC LIMIT 1) AS owner_name,
+        (SELECT u.email FROM users u WHERE u.store_id = s.id AND u.role = 'admin' ORDER BY u.id ASC LIMIT 1) AS owner_email,
+        (SELECT COUNT(*)::int FROM users u WHERE u.store_id = s.id AND u.role <> 'superadmin') AS users_count,
+        (SELECT COUNT(*)::int FROM menus m WHERE m.store_id = s.id AND m.is_archived = FALSE) AS menus_count,
+        (SELECT COUNT(*)::int FROM orders o WHERE o.store_id = s.id AND o.status = 'completed') AS orders_count,
+        (SELECT COALESCE(SUM(o.total_amount), 0)::bigint FROM orders o WHERE o.store_id = s.id AND o.status = 'completed') AS total_revenue
+      FROM stores s
+      ORDER BY s.id ASC
+    `);
+    return res.rows.map(mapStoreRow);
+  }
+
+  async getStoreById(storeId: number): Promise<Store | null> {
     await this.ensureInitialized();
     const res = await this.pool.query(
-      "SELECT * FROM users WHERE LOWER(username) = LOWER($1) LIMIT 1",
-      [username.trim()]
+      "SELECT * FROM stores WHERE id = $1 LIMIT 1",
+      [storeId]
+    );
+    if (res.rows.length === 0) return null;
+    return mapStoreRow(res.rows[0]);
+  }
+
+  async updateStore(
+    storeId: number,
+    input: { isActive?: boolean; name?: string }
+  ): Promise<Store> {
+    return this.withTx(async (client) => {
+      const found = await client.query(
+        "SELECT * FROM stores WHERE id = $1 FOR UPDATE",
+        [storeId]
+      );
+      if (found.rows.length === 0) {
+        throw new AppError("Warung tidak ditemukan", 404);
+      }
+      const cur = found.rows[0];
+      if (Number(cur.id) === 1 && input.isActive === false) {
+        throw new AppError("Warung utama (#1) tidak dapat dinonaktifkan", 400);
+      }
+      const nextActive =
+        input.isActive !== undefined ? Boolean(input.isActive) : Boolean(cur.is_active);
+      const nextName = input.name?.trim() || String(cur.name);
+      const res = await client.query(
+        "UPDATE stores SET is_active = $1, name = $2 WHERE id = $3 RETURNING *",
+        [nextActive, nextName, storeId]
+      );
+      if (input.name?.trim()) {
+        await client.query(
+          "UPDATE store_settings SET store_name = $1 WHERE id = $2",
+          [nextName, storeId]
+        );
+      }
+      return mapStoreRow(res.rows[0]);
+    });
+  }
+
+  async findUserByUsername(identifier: string): Promise<UserRecord | null> {
+    await this.ensureInitialized();
+    const clean = identifier.trim();
+    const res = await this.pool.query(
+      "SELECT * FROM users WHERE LOWER(username) = LOWER($1) OR (email <> '' AND LOWER(email) = LOWER($1)) LIMIT 1",
+      [clean]
     );
     if (res.rows.length === 0) return null;
     const row = res.rows[0];
@@ -524,15 +783,19 @@ export class PostgresDatabase implements DatabaseAdapter {
     };
   }
 
-  async listUsers(): Promise<User[]> {
+  async listUsers(storeId: number): Promise<User[]> {
     await this.ensureInitialized();
-    const res = await this.pool.query("SELECT * FROM users ORDER BY id ASC");
+    const res = await this.pool.query(
+      "SELECT * FROM users WHERE store_id = $1 AND role <> 'superadmin' ORDER BY id ASC",
+      [storeId]
+    );
     return res.rows.map(mapUserRow);
   }
 
-  async createUser(input: CreateUserInput): Promise<User> {
+  async createUser(storeId: number, input: CreateUserInput): Promise<User> {
     await this.ensureInitialized();
     const username = input.username.trim().toLowerCase();
+    const email = (input.email ?? "").trim().toLowerCase();
     if (!username || username.length < 3) {
       throw new AppError("Username minimal 3 karakter", 400);
     }
@@ -544,14 +807,17 @@ export class PostgresDatabase implements DatabaseAdapter {
     }
     try {
       const res = await this.pool.query(
-        `INSERT INTO users (username, name, role, password_hash)
-         VALUES ($1, $2, $3, $4) RETURNING *`,
-        [username, input.name.trim(), input.role, hashPassword(input.password)]
+        `INSERT INTO users (store_id, username, email, name, role, password_hash)
+         VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
+        [storeId, username, email, input.name.trim(), input.role, hashPassword(input.password)]
       );
       return mapUserRow(res.rows[0]);
     } catch (err: unknown) {
-      const pgErr = err as { code?: string };
+      const pgErr = err as { code?: string; constraint?: string };
       if (pgErr.code === "23505") {
+        if (pgErr.constraint?.includes("email")) {
+          throw new AppError("Email sudah digunakan", 409);
+        }
         throw new AppError("Username sudah digunakan", 409);
       }
       throw err;
@@ -559,12 +825,16 @@ export class PostgresDatabase implements DatabaseAdapter {
   }
 
   async updateUser(
+    storeId: number,
     id: number,
     input: UpdateUserInput,
     actorId: number
   ): Promise<User> {
     return this.withTx(async (client) => {
-      const found = await client.query("SELECT * FROM users WHERE id = $1 FOR UPDATE", [id]);
+      const found = await client.query(
+        "SELECT * FROM users WHERE id = $1 AND store_id = $2 FOR UPDATE",
+        [id, storeId]
+      );
       if (found.rows.length === 0) {
         throw new AppError("Pengguna tidak ditemukan", 404);
       }
@@ -581,7 +851,8 @@ export class PostgresDatabase implements DatabaseAdapter {
         (isDeactivating && user.role === "admin")
       ) {
         const admins = await client.query(
-          "SELECT COUNT(*)::int AS count FROM users WHERE role = 'admin' AND is_active = TRUE"
+          "SELECT COUNT(*)::int AS count FROM users WHERE store_id = $1 AND role = 'admin' AND is_active = TRUE",
+          [storeId]
         );
         if (Number(admins.rows[0].count) <= 1) {
           throw new AppError("Minimal harus ada 1 akun Admin aktif", 400);
@@ -592,6 +863,10 @@ export class PostgresDatabase implements DatabaseAdapter {
       }
 
       const nextName = input.name?.trim() || String(user.name);
+      const nextEmail =
+        input.email !== undefined
+          ? input.email.trim().toLowerCase()
+          : String(user.email || "");
       const nextRole = input.role ?? String(user.role);
       const nextIsActive =
         input.isActive !== undefined ? Boolean(input.isActive) : currentIsActive;
@@ -606,41 +881,60 @@ export class PostgresDatabase implements DatabaseAdapter {
         credentialsChanged = true;
       }
 
-      const updated = await client.query(
-        credentialsChanged
-          ? `UPDATE users SET name = $1, role = $2, password_hash = $3, is_active = $4, password_changed_at = NOW() WHERE id = $5 RETURNING *`
-          : `UPDATE users SET name = $1, role = $2, password_hash = $3, is_active = $4 WHERE id = $5 RETURNING *`,
-        [nextName, nextRole, nextHash, nextIsActive, id]
-      );
-      return mapUserRow(updated.rows[0]);
+      try {
+        const updated = await client.query(
+          credentialsChanged
+            ? `UPDATE users SET name = $1, email = $2, role = $3, password_hash = $4, is_active = $5, password_changed_at = NOW() WHERE id = $6 AND store_id = $7 RETURNING *`
+            : `UPDATE users SET name = $1, email = $2, role = $3, password_hash = $4, is_active = $5 WHERE id = $6 AND store_id = $7 RETURNING *`,
+          [nextName, nextEmail, nextRole, nextHash, nextIsActive, id, storeId]
+        );
+        return mapUserRow(updated.rows[0]);
+      } catch (err: unknown) {
+        const pgErr = err as { code?: string };
+        if (pgErr.code === "23505") {
+          throw new AppError("Email sudah digunakan akun lain", 409);
+        }
+        throw err;
+      }
     });
   }
 
-  async deleteUser(id: number, actorId: number): Promise<void> {
+  async deleteUser(storeId: number, id: number, actorId: number): Promise<void> {
     return this.withTx(async (client) => {
       if (id === actorId) {
         throw new AppError("Tidak dapat menghapus akun yang sedang dipakai", 400);
       }
-      const found = await client.query("SELECT * FROM users WHERE id = $1 FOR UPDATE", [id]);
+      const found = await client.query(
+        "SELECT * FROM users WHERE id = $1 AND store_id = $2 FOR UPDATE",
+        [id, storeId]
+      );
       if (found.rows.length === 0) {
         throw new AppError("Pengguna tidak ditemukan", 404);
       }
+      if (found.rows[0].role === "superadmin") {
+        throw new AppError("Akun Super Admin tidak dapat dihapus", 403);
+      }
       if (found.rows[0].role === "admin") {
         const admins = await client.query(
-          "SELECT COUNT(*)::int AS count FROM users WHERE role = 'admin'"
+          "SELECT COUNT(*)::int AS count FROM users WHERE store_id = $1 AND role = 'admin'",
+          [storeId]
         );
         if (Number(admins.rows[0].count) <= 1) {
           throw new AppError("Minimal harus ada 1 akun Admin", 400);
         }
       }
-      await client.query("DELETE FROM users WHERE id = $1", [id]);
+      await client.query("DELETE FROM users WHERE id = $1 AND store_id = $2", [
+        id,
+        storeId,
+      ]);
     });
   }
 
-  async listCategories(): Promise<CategoryItem[]> {
+  async listCategories(storeId: number): Promise<CategoryItem[]> {
     await this.ensureInitialized();
     const res = await this.pool.query(
-      "SELECT slug, name, sort_order FROM categories ORDER BY sort_order ASC, slug ASC"
+      "SELECT slug, name, sort_order FROM categories WHERE store_id = $1 ORDER BY sort_order ASC, slug ASC",
+      [storeId]
     );
     return res.rows.map((r) => ({
       slug: String(r.slug),
@@ -649,7 +943,7 @@ export class PostgresDatabase implements DatabaseAdapter {
     }));
   }
 
-  async createCategory(rawName: string): Promise<CategoryItem> {
+  async createCategory(storeId: number, rawName: string): Promise<CategoryItem> {
     await this.ensureInitialized();
     const name = rawName.trim();
     if (!name || name.length < 2) {
@@ -663,41 +957,43 @@ export class PostgresDatabase implements DatabaseAdapter {
       throw new AppError("Nama kategori harus mengandung huruf atau angka", 400);
     }
     const existing = await this.pool.query(
-      "SELECT 1 FROM categories WHERE LOWER(slug) = LOWER($1) OR LOWER(name) = LOWER($2) LIMIT 1",
-      [slug, name]
+      "SELECT 1 FROM categories WHERE store_id = $1 AND (LOWER(slug) = LOWER($2) OR LOWER(name) = LOWER($3)) LIMIT 1",
+      [storeId, slug, name]
     );
     if (existing.rows.length > 0) {
       throw new AppError(`Kategori "${name}" sudah ada`, 409);
     }
     const maxRes = await this.pool.query(
-      "SELECT COALESCE(MAX(sort_order), 0)::int AS max_order FROM categories"
+      "SELECT COALESCE(MAX(sort_order), 0)::int AS max_order FROM categories WHERE store_id = $1",
+      [storeId]
     );
     const sortOrder = Number(maxRes.rows[0].max_order) + 1;
     await this.pool.query(
-      "INSERT INTO categories (slug, name, sort_order) VALUES ($1, $2, $3)",
-      [slug, name, sortOrder]
+      "INSERT INTO categories (store_id, slug, name, sort_order) VALUES ($1, $2, $3, $4)",
+      [storeId, slug, name, sortOrder]
     );
     return { slug, name, sortOrder };
   }
 
-  async deleteCategory(slug: string): Promise<void> {
+  async deleteCategory(storeId: number, slug: string): Promise<void> {
     await this.ensureInitialized();
     const found = await this.pool.query(
-      "SELECT slug FROM categories WHERE slug = $1",
-      [slug]
+      "SELECT slug FROM categories WHERE store_id = $1 AND slug = $2",
+      [storeId, slug]
     );
     if (found.rows.length === 0) {
       throw new AppError("Kategori tidak ditemukan", 404);
     }
     const total = await this.pool.query(
-      "SELECT COUNT(*)::int AS count FROM categories"
+      "SELECT COUNT(*)::int AS count FROM categories WHERE store_id = $1",
+      [storeId]
     );
     if (Number(total.rows[0].count) <= 1) {
       throw new AppError("Minimal harus ada 1 kategori aktif", 400);
     }
     const used = await this.pool.query(
-      "SELECT COUNT(*)::int AS count FROM menus WHERE category = $1",
-      [slug]
+      "SELECT COUNT(*)::int AS count FROM menus WHERE store_id = $1 AND category = $2",
+      [storeId, slug]
     );
     const usedCount = Number(used.rows[0].count);
     if (usedCount > 0) {
@@ -706,26 +1002,34 @@ export class PostgresDatabase implements DatabaseAdapter {
         400
       );
     }
-    await this.pool.query("DELETE FROM categories WHERE slug = $1", [slug]);
+    await this.pool.query(
+      "DELETE FROM categories WHERE store_id = $1 AND slug = $2",
+      [storeId, slug]
+    );
   }
 
   async listMenus(
+    storeId: number,
     includeInactive = false,
     includeArchived = false
   ): Promise<Menu[]> {
     await this.ensureInitialized();
-    const conditions: string[] = [];
+    const conditions: string[] = ["store_id = $1"];
     if (!includeArchived) conditions.push("is_archived = FALSE");
     if (!includeInactive) conditions.push("is_active = TRUE");
-    const whereClause =
-      conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+    const whereClause = `WHERE ${conditions.join(" AND ")}`;
     const res = await this.pool.query(
-      `SELECT * FROM menus ${whereClause} ORDER BY sort_order ASC, id ASC`
+      `SELECT * FROM menus ${whereClause} ORDER BY sort_order ASC, id ASC`,
+      [storeId]
     );
     return res.rows.map(mapMenuRow);
   }
 
-  async createMenu(input: CreateMenuInput, actor: SessionUser): Promise<Menu> {
+  async createMenu(
+    storeId: number,
+    input: CreateMenuInput,
+    actor: SessionUser
+  ): Promise<Menu> {
     return this.withTx(async (client) => {
       const name = input.name.trim();
       if (!name || name.length < 2) {
@@ -735,8 +1039,8 @@ export class PostgresDatabase implements DatabaseAdapter {
         throw new AppError("Nama menu maksimal 50 karakter", 400);
       }
       const dup = await client.query(
-        "SELECT id FROM menus WHERE LOWER(TRIM(name)) = LOWER($1) AND is_archived = FALSE LIMIT 1",
-        [name]
+        "SELECT id FROM menus WHERE store_id = $1 AND LOWER(TRIM(name)) = LOWER($2) AND is_archived = FALSE LIMIT 1",
+        [storeId, name]
       );
       if (dup.rows.length > 0) {
         throw new AppError(`Menu "${name}" sudah ada`, 409);
@@ -751,8 +1055,8 @@ export class PostgresDatabase implements DatabaseAdapter {
       if (bundleItems.length > 0) {
         const compIds = bundleItems.map((b) => b.menuId);
         const compRes = await client.query(
-          "SELECT id, bundle_items FROM menus WHERE id = ANY($1::int[]) AND is_archived = FALSE",
-          [compIds]
+          "SELECT id, bundle_items FROM menus WHERE store_id = $1 AND id = ANY($2::int[]) AND is_archived = FALSE",
+          [storeId, compIds]
         );
         if (compRes.rows.length !== compIds.length) {
           throw new AppError("Salah satu menu komponen paket tidak ditemukan", 400);
@@ -768,13 +1072,17 @@ export class PostgresDatabase implements DatabaseAdapter {
       const initialStock = trackStock
         ? Math.max(0, Math.floor(input.stock ?? 0))
         : 0;
-      const countRes = await client.query("SELECT COUNT(*)::int AS count FROM menus");
+      const countRes = await client.query(
+        "SELECT COUNT(*)::int AS count FROM menus WHERE store_id = $1",
+        [storeId]
+      );
       const sortOrder = input.sortOrder ?? Number(countRes.rows[0].count) + 1;
 
       const res = await client.query(
-        `INSERT INTO menus (name, category, price, track_stock, stock, sort_order, image_url, platform_prices, bundle_items)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
+        `INSERT INTO menus (store_id, name, category, price, track_stock, stock, sort_order, image_url, platform_prices, bundle_items)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *`,
         [
+          storeId,
           name,
           input.category,
           Math.round(input.price),
@@ -790,9 +1098,9 @@ export class PostgresDatabase implements DatabaseAdapter {
 
       if (menu.trackStock && initialStock > 0) {
         await client.query(
-          `INSERT INTO stock_logs (menu_id, menu_name, change_amount, stock_after, reason, note, created_by_name)
-           VALUES ($1, $2, $3, $4, 'restock', 'Stok awal menu baru', $5)`,
-          [menu.id, menu.name, initialStock, initialStock, actor.name]
+          `INSERT INTO stock_logs (store_id, menu_id, menu_name, change_amount, stock_after, reason, note, created_by_name)
+           VALUES ($1, $2, $3, $4, $5, 'restock', 'Stok awal menu baru', $6)`,
+          [storeId, menu.id, menu.name, initialStock, initialStock, actor.name]
         );
       }
 
@@ -800,9 +1108,16 @@ export class PostgresDatabase implements DatabaseAdapter {
     });
   }
 
-  async updateMenu(id: number, input: UpdateMenuInput): Promise<Menu> {
+  async updateMenu(
+    storeId: number,
+    id: number,
+    input: UpdateMenuInput
+  ): Promise<Menu> {
     return this.withTx(async (client) => {
-      const found = await client.query("SELECT * FROM menus WHERE id = $1 FOR UPDATE", [id]);
+      const found = await client.query(
+        "SELECT * FROM menus WHERE id = $1 AND store_id = $2 FOR UPDATE",
+        [id, storeId]
+      );
       if (found.rows.length === 0) throw new AppError("Menu tidak ditemukan", 404);
       const cur = mapMenuRow(found.rows[0]);
 
@@ -816,8 +1131,8 @@ export class PostgresDatabase implements DatabaseAdapter {
       }
       if (input.name !== undefined) {
         const dup = await client.query(
-          "SELECT id FROM menus WHERE LOWER(TRIM(name)) = LOWER($1) AND id <> $2 AND is_archived = FALSE LIMIT 1",
-          [nextName, id]
+          "SELECT id FROM menus WHERE store_id = $1 AND LOWER(TRIM(name)) = LOWER($2) AND id <> $3 AND is_archived = FALSE LIMIT 1",
+          [storeId, nextName, id]
         );
         if (dup.rows.length > 0) {
           throw new AppError(`Menu "${nextName}" sudah ada`, 409);
@@ -845,8 +1160,8 @@ export class PostgresDatabase implements DatabaseAdapter {
         }
         const compIds = nextBundleItems.map((b) => b.menuId);
         const compRes = await client.query(
-          "SELECT id, bundle_items FROM menus WHERE id = ANY($1::int[])",
-          [compIds]
+          "SELECT id, bundle_items FROM menus WHERE store_id = $1 AND id = ANY($2::int[])",
+          [storeId, compIds]
         );
         if (compRes.rows.length !== compIds.length) {
           throw new AppError("Salah satu menu komponen paket tidak ditemukan", 400);
@@ -882,7 +1197,7 @@ export class PostgresDatabase implements DatabaseAdapter {
         `UPDATE menus
          SET name = $1, category = $2, price = $3, track_stock = $4, is_active = $5,
              sort_order = $6, image_url = $7, is_archived = $8, platform_prices = $9, bundle_items = $10
-         WHERE id = $11 RETURNING *`,
+         WHERE id = $11 AND store_id = $12 RETURNING *`,
         [
           nextName,
           input.category ?? cur.category,
@@ -895,21 +1210,28 @@ export class PostgresDatabase implements DatabaseAdapter {
           JSON.stringify(nextPlatformPrices),
           JSON.stringify(nextBundleItems),
           id,
+          storeId,
         ]
       );
       return mapMenuRow(res.rows[0]);
     });
   }
 
-  async deleteMenu(id: number): Promise<void> {
+  async deleteMenu(storeId: number, id: number): Promise<void> {
     return this.withTx(async (client) => {
-      const found = await client.query("SELECT id FROM menus WHERE id = $1", [id]);
+      const found = await client.query(
+        "SELECT id FROM menus WHERE id = $1 AND store_id = $2",
+        [id, storeId]
+      );
       if (found.rows.length === 0) throw new AppError("Menu tidak ditemukan", 404);
-      await client.query("DELETE FROM menus WHERE id = $1", [id]);
+      await client.query("DELETE FROM menus WHERE id = $1 AND store_id = $2", [
+        id,
+        storeId,
+      ]);
     });
   }
 
-  async reorderMenus(orderedIds: number[]): Promise<void> {
+  async reorderMenus(storeId: number, orderedIds: number[]): Promise<void> {
     if (!Array.isArray(orderedIds) || orderedIds.length === 0) {
       throw new AppError("Urutan menu tidak valid", 400);
     }
@@ -917,20 +1239,25 @@ export class PostgresDatabase implements DatabaseAdapter {
       for (let idx = 0; idx < orderedIds.length; idx++) {
         const id = Number(orderedIds[idx]);
         if (!Number.isInteger(id) || id <= 0) continue;
-        await client.query("UPDATE menus SET sort_order = $1 WHERE id = $2", [
-          idx + 1,
-          id,
-        ]);
+        await client.query(
+          "UPDATE menus SET sort_order = $1 WHERE id = $2 AND store_id = $3",
+          [idx + 1, id, storeId]
+        );
       }
     });
   }
 
-  async adjustStock(input: AdjustStockInput, actor: SessionUser): Promise<Menu> {
-    const results = await this.adjustStockBatch([input], actor);
+  async adjustStock(
+    storeId: number,
+    input: AdjustStockInput,
+    actor: SessionUser
+  ): Promise<Menu> {
+    const results = await this.adjustStockBatch(storeId, [input], actor);
     return results[0];
   }
 
   async adjustStockBatch(
+    storeId: number,
     inputs: AdjustStockInput[],
     actor: SessionUser
   ): Promise<Menu[]> {
@@ -939,8 +1266,8 @@ export class PostgresDatabase implements DatabaseAdapter {
       const updatedMenus: Menu[] = [];
       for (const item of inputs) {
         const res = await client.query(
-          "SELECT * FROM menus WHERE id = $1 FOR UPDATE",
-          [item.menuId]
+          "SELECT * FROM menus WHERE id = $1 AND store_id = $2 FOR UPDATE",
+          [item.menuId, storeId]
         );
         if (res.rows.length === 0) throw new AppError("Menu tidak ditemukan", 404);
         const menu = mapMenuRow(res.rows[0]);
@@ -960,13 +1287,14 @@ export class PostgresDatabase implements DatabaseAdapter {
         }
 
         const updated = await client.query(
-          "UPDATE menus SET stock = $1 WHERE id = $2 RETURNING *",
-          [nextStock, menu.id]
+          "UPDATE menus SET stock = $1 WHERE id = $2 AND store_id = $3 RETURNING *",
+          [nextStock, menu.id, storeId]
         );
         await client.query(
-          `INSERT INTO stock_logs (menu_id, menu_name, change_amount, stock_after, reason, note, created_by_name)
-           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+          `INSERT INTO stock_logs (store_id, menu_id, menu_name, change_amount, stock_after, reason, note, created_by_name)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
           [
+            storeId,
             menu.id,
             menu.name,
             delta,
@@ -983,6 +1311,7 @@ export class PostgresDatabase implements DatabaseAdapter {
   }
 
   async setDailyOpeningStock(
+    storeId: number,
     items: SetOpeningStockItem[],
     actor: SessionUser
   ): Promise<Menu[]> {
@@ -994,8 +1323,8 @@ export class PostgresDatabase implements DatabaseAdapter {
       const updatedMenus: Menu[] = [];
       for (const item of items) {
         const res = await client.query(
-          "SELECT * FROM menus WHERE id = $1 FOR UPDATE",
-          [item.menuId]
+          "SELECT * FROM menus WHERE id = $1 AND store_id = $2 FOR UPDATE",
+          [item.menuId, storeId]
         );
         if (res.rows.length === 0) {
           throw new AppError("Menu tidak ditemukan", 404);
@@ -1012,14 +1341,15 @@ export class PostgresDatabase implements DatabaseAdapter {
         const updated = await client.query(
           `UPDATE menus
            SET stock = $1, daily_opening_stock = $2, daily_opening_date = $3
-           WHERE id = $4 RETURNING *`,
-          [target, target, todayKey, menu.id]
+           WHERE id = $4 AND store_id = $5 RETURNING *`,
+          [target, target, todayKey, menu.id, storeId]
         );
         if (delta !== 0) {
           await client.query(
-            `INSERT INTO stock_logs (menu_id, menu_name, change_amount, stock_after, reason, note, created_by_name)
-             VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+            `INSERT INTO stock_logs (store_id, menu_id, menu_name, change_amount, stock_after, reason, note, created_by_name)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
             [
+              storeId,
               menu.id,
               menu.name,
               delta,
@@ -1036,11 +1366,11 @@ export class PostgresDatabase implements DatabaseAdapter {
     });
   }
 
-  async listStockLogs(limit = 50): Promise<StockLog[]> {
+  async listStockLogs(storeId: number, limit = 50): Promise<StockLog[]> {
     await this.ensureInitialized();
     const res = await this.pool.query(
-      "SELECT * FROM stock_logs ORDER BY id DESC LIMIT $1",
-      [limit]
+      "SELECT * FROM stock_logs WHERE store_id = $1 ORDER BY id DESC LIMIT $2",
+      [storeId, limit]
     );
     return res.rows.map((r) => ({
       id: Number(r.id),
@@ -1055,7 +1385,11 @@ export class PostgresDatabase implements DatabaseAdapter {
     }));
   }
 
-  async createOrder(input: CreateOrderInput, actor: SessionUser): Promise<Order> {
+  async createOrder(
+    storeId: number,
+    input: CreateOrderInput,
+    actor: SessionUser
+  ): Promise<Order> {
     if (!input.items || input.items.length === 0) {
       throw new AppError("Pesanan minimal harus memiliki 1 menu", 400);
     }
@@ -1078,7 +1412,7 @@ export class PostgresDatabase implements DatabaseAdapter {
       }
     }
 
-    const currentSettings = await this.getSettings();
+    const currentSettings = await this.getSettings(storeId);
     const shiftEnabled = currentSettings.enableShift !== false;
     const stockEnabled = currentSettings.enableStock !== false;
     const ojolEnabled = currentSettings.enableOjol !== false;
@@ -1116,7 +1450,8 @@ export class PostgresDatabase implements DatabaseAdapter {
       let activeShiftId: number | null = null;
       if (shiftEnabled) {
         const shiftRes = await client.query(
-          "SELECT id FROM shifts WHERE status = 'open' ORDER BY id DESC LIMIT 1"
+          "SELECT id FROM shifts WHERE store_id = $1 AND status = 'open' ORDER BY id DESC LIMIT 1",
+          [storeId]
         );
         if (shiftRes.rows.length === 0) {
           throw new AppError(
@@ -1144,8 +1479,8 @@ export class PostgresDatabase implements DatabaseAdapter {
 
       for (const menuId of menuIds) {
         const res = await client.query(
-          "SELECT * FROM menus WHERE id = $1 AND is_active = TRUE AND is_archived = FALSE FOR UPDATE",
-          [menuId]
+          "SELECT * FROM menus WHERE id = $1 AND store_id = $2 AND is_active = TRUE AND is_archived = FALSE FOR UPDATE",
+          [menuId, storeId]
         );
         if (res.rows.length === 0) {
           throw new AppError("Salah satu menu tidak ditemukan atau nonaktif", 400);
@@ -1189,8 +1524,8 @@ export class PostgresDatabase implements DatabaseAdapter {
       for (const compId of sortedNeedIds) {
         const need = componentNeeds.get(compId)!;
         const compRes = await client.query(
-          "SELECT * FROM menus WHERE id = $1 FOR UPDATE",
-          [compId]
+          "SELECT * FROM menus WHERE id = $1 AND store_id = $2 FOR UPDATE",
+          [compId, storeId]
         );
         if (compRes.rows.length === 0) continue;
         const compMenu = mapMenuRow(compRes.rows[0]);
@@ -1222,17 +1557,17 @@ export class PostgresDatabase implements DatabaseAdapter {
       const compactDate = dateKey.replace(/-/g, "").slice(2);
       const { startIso, endIso } = getWIBDateRange(dateKey, dateKey);
       const countRes = await client.query(
-        "SELECT COUNT(*)::int AS count FROM orders WHERE created_at >= $1 AND created_at <= $2",
-        [startIso, endIso]
+        "SELECT COUNT(*)::int AS count FROM orders WHERE store_id = $1 AND created_at >= $2 AND created_at <= $3",
+        [storeId, startIso, endIso]
       );
       const seq = Number(countRes.rows[0].count) + 1;
       const randomSuffix = Math.floor(Math.random() * 90 + 10);
       let orderNumber = `ORD-${compactDate}-${String(seq).padStart(3, "0")}`;
 
-      // Ensure uniqueness under concurrency
+      // Ensure uniqueness per store under concurrency
       const dupCheck = await client.query(
-        "SELECT 1 FROM orders WHERE order_number = $1",
-        [orderNumber]
+        "SELECT 1 FROM orders WHERE store_id = $1 AND order_number = $2",
+        [storeId, orderNumber]
       );
       if (dupCheck.rows.length > 0) {
         orderNumber = `ORD-${compactDate}-${String(seq).padStart(3, "0")}-${randomSuffix}`;
@@ -1240,13 +1575,14 @@ export class PostgresDatabase implements DatabaseAdapter {
 
       const orderRes = await client.query(
         `INSERT INTO orders (
-           order_number, customer_name, cashier_id, cashier_name,
+           store_id, order_number, customer_name, cashier_id, cashier_name,
            total_amount, payment_method, amount_paid, change_amount, status, notes,
            channel, channel_name, external_ref, commission_pct, shift_id
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'completed', $9, $10, $11, $12, $13, $14)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'completed', $10, $11, $12, $13, $14, $15)
          RETURNING *`,
         [
+          storeId,
           orderNumber,
           input.customerName?.trim() || "Pelanggan Umum",
           actor.userId,
@@ -1290,18 +1626,19 @@ export class PostgresDatabase implements DatabaseAdapter {
 
       for (const { menu: stockMenu, qty: needed, viaBundles } of stockMenusToDeduct) {
         const nextStock = stockMenu.stock - needed;
-        await client.query("UPDATE menus SET stock = $1 WHERE id = $2", [
-          nextStock,
-          stockMenu.id,
-        ]);
+        await client.query(
+          "UPDATE menus SET stock = $1 WHERE id = $2 AND store_id = $3",
+          [nextStock, stockMenu.id, storeId]
+        );
         const bundleSuffix =
           viaBundles.size > 0
             ? ` (via ${Array.from(viaBundles).join(", ")})`
             : "";
         await client.query(
-          `INSERT INTO stock_logs (menu_id, menu_name, change_amount, stock_after, reason, note, created_by_name)
-           VALUES ($1, $2, $3, $4, 'sale', $5, $6)`,
+          `INSERT INTO stock_logs (store_id, menu_id, menu_name, change_amount, stock_after, reason, note, created_by_name)
+           VALUES ($1, $2, $3, $4, $5, 'sale', $6, $7)`,
           [
+            storeId,
             stockMenu.id,
             stockMenu.name,
             -needed,
@@ -1373,15 +1710,18 @@ export class PostgresDatabase implements DatabaseAdapter {
     return rows.map((r) => this.mapOrderRow(r, itemsByOrder.get(Number(r.id)) ?? []));
   }
 
-  async listOrders(filters?: {
-    dateFrom?: string;
-    dateTo?: string;
-    status?: OrderStatus | "all";
-    limit?: number;
-  }): Promise<Order[]> {
+  async listOrders(
+    storeId: number,
+    filters?: {
+      dateFrom?: string;
+      dateTo?: string;
+      status?: OrderStatus | "all";
+      limit?: number;
+    }
+  ): Promise<Order[]> {
     await this.ensureInitialized();
-    const conditions: string[] = [];
-    const params: unknown[] = [];
+    const conditions: string[] = ["store_id = $1"];
+    const params: unknown[] = [storeId];
 
     if (filters?.dateFrom && filters?.dateTo) {
       const { startIso, endIso } = getWIBDateRange(filters.dateFrom, filters.dateTo);
@@ -1396,10 +1736,7 @@ export class PostgresDatabase implements DatabaseAdapter {
       conditions.push(`status = $${params.length}`);
     }
 
-    let sql = "SELECT * FROM orders";
-    if (conditions.length > 0) {
-      sql += " WHERE " + conditions.join(" AND ");
-    }
+    let sql = "SELECT * FROM orders WHERE " + conditions.join(" AND ");
     sql += " ORDER BY id DESC";
 
     if (filters?.limit) {
@@ -1411,23 +1748,27 @@ export class PostgresDatabase implements DatabaseAdapter {
     return this.attachItems(res.rows);
   }
 
-  async getOrderById(id: number): Promise<Order | null> {
+  async getOrderById(storeId: number, id: number): Promise<Order | null> {
     await this.ensureInitialized();
-    const res = await this.pool.query("SELECT * FROM orders WHERE id = $1", [id]);
+    const res = await this.pool.query(
+      "SELECT * FROM orders WHERE id = $1 AND store_id = $2",
+      [id, storeId]
+    );
     if (res.rows.length === 0) return null;
     const attached = await this.attachItems(res.rows);
     return attached[0] ?? null;
   }
 
   async cancelOrder(
+    storeId: number,
     id: number,
     reason: string,
     actor: SessionUser
   ): Promise<Order> {
     return this.withTx(async (client) => {
       const orderRes = await client.query(
-        "SELECT * FROM orders WHERE id = $1 FOR UPDATE",
-        [id]
+        "SELECT * FROM orders WHERE id = $1 AND store_id = $2 FOR UPDATE",
+        [id, storeId]
       );
       if (orderRes.rows.length === 0) {
         throw new AppError("Pesanan tidak ditemukan", 404);
@@ -1441,12 +1782,13 @@ export class PostgresDatabase implements DatabaseAdapter {
       const updatedOrder = await client.query(
         `UPDATE orders
          SET status = 'cancelled', cancel_reason = $1, cancelled_by_name = $2, cancelled_at = NOW()
-         WHERE id = $3 RETURNING *`,
-        [finalReason, actor.name, id]
+         WHERE id = $3 AND store_id = $4 RETURNING *`,
+        [finalReason, actor.name, id, storeId]
       );
 
       const settingsRes = await client.query(
-        "SELECT enable_stock FROM store_settings WHERE id = 1"
+        "SELECT enable_stock FROM store_settings WHERE id = $1",
+        [storeId]
       );
       const stockEnabled =
         settingsRes.rows.length === 0 ||
@@ -1474,8 +1816,8 @@ export class PostgresDatabase implements DatabaseAdapter {
 
         if (stockEnabled) {
           const menuRes = await client.query(
-            "SELECT id, track_stock, bundle_items FROM menus WHERE id = $1",
-            [item.menuId]
+            "SELECT id, track_stock, bundle_items FROM menus WHERE id = $1 AND store_id = $2",
+            [item.menuId, storeId]
           );
           if (menuRes.rows.length > 0) {
             const bundleItems = parseBundleItems(menuRes.rows[0].bundle_items);
@@ -1500,19 +1842,20 @@ export class PostgresDatabase implements DatabaseAdapter {
       for (const retMenuId of sortedReturnIds) {
         const addQty = stockReturns.get(retMenuId)!;
         const menuRes = await client.query(
-          "SELECT * FROM menus WHERE id = $1 FOR UPDATE",
-          [retMenuId]
+          "SELECT * FROM menus WHERE id = $1 AND store_id = $2 FOR UPDATE",
+          [retMenuId, storeId]
         );
         if (menuRes.rows.length > 0 && Boolean(menuRes.rows[0].track_stock)) {
           const nextStock = Number(menuRes.rows[0].stock) + addQty;
-          await client.query("UPDATE menus SET stock = $1 WHERE id = $2", [
-            nextStock,
-            retMenuId,
-          ]);
           await client.query(
-            `INSERT INTO stock_logs (menu_id, menu_name, change_amount, stock_after, reason, note, created_by_name)
-             VALUES ($1, $2, $3, $4, 'cancel', $5, $6)`,
+            "UPDATE menus SET stock = $1 WHERE id = $2 AND store_id = $3",
+            [nextStock, retMenuId, storeId]
+          );
+          await client.query(
+            `INSERT INTO stock_logs (store_id, menu_id, menu_name, change_amount, stock_after, reason, note, created_by_name)
+             VALUES ($1, $2, $3, $4, $5, 'cancel', $6, $7)`,
             [
+              storeId,
               retMenuId,
               String(menuRes.rows[0].name),
               addQty,
@@ -1528,14 +1871,22 @@ export class PostgresDatabase implements DatabaseAdapter {
     });
   }
 
-  async getSalesReport(dateFrom: string, dateTo: string): Promise<SalesReport> {
+  async getSalesReport(
+    storeId: number,
+    dateFrom: string,
+    dateTo: string
+  ): Promise<SalesReport> {
     await this.ensureInitialized();
     const { prevFrom, prevTo } = getPreviousPeriodRange(dateFrom, dateTo);
     const [orders, prevOrders, menus, categories] = await Promise.all([
-      this.listOrders({ dateFrom, dateTo }),
-      this.listOrders({ dateFrom: prevFrom, dateTo: prevTo, status: "completed" }),
-      this.listMenus(true),
-      this.listCategories(),
+      this.listOrders(storeId, { dateFrom, dateTo }),
+      this.listOrders(storeId, {
+        dateFrom: prevFrom,
+        dateTo: prevTo,
+        status: "completed",
+      }),
+      this.listMenus(storeId, true),
+      this.listCategories(storeId),
     ]);
 
     const completed = orders.filter((o) => o.status === "completed");
@@ -1701,9 +2052,12 @@ export class PostgresDatabase implements DatabaseAdapter {
     };
   }
 
-  async getSettings(): Promise<StoreSettings> {
+  async getSettings(storeId: number): Promise<StoreSettings> {
     await this.ensureInitialized();
-    const res = await this.pool.query("SELECT * FROM store_settings WHERE id = 1");
+    const res = await this.pool.query(
+      "SELECT * FROM store_settings WHERE id = $1",
+      [storeId]
+    );
     if (res.rows.length === 0) return { ...DEFAULT_STORE_SETTINGS };
     const r = res.rows[0];
     return {
@@ -1723,7 +2077,10 @@ export class PostgresDatabase implements DatabaseAdapter {
     };
   }
 
-  async updateSettings(settings: Partial<StoreSettings>): Promise<StoreSettings> {
+  async updateSettings(
+    storeId: number,
+    settings: Partial<StoreSettings>
+  ): Promise<StoreSettings> {
     await this.ensureInitialized();
     if (
       settings.storeLogo !== undefined &&
@@ -1731,7 +2088,7 @@ export class PostgresDatabase implements DatabaseAdapter {
     ) {
       throw new AppError("Ukuran file logo terlalu besar (maks. 500KB)", 400);
     }
-    const cur = await this.getSettings();
+    const cur = await this.getSettings(storeId);
     const next: StoreSettings = {
       storeName: settings.storeName?.trim() || cur.storeName,
       storeAddress:
@@ -1777,13 +2134,28 @@ export class PostgresDatabase implements DatabaseAdapter {
     };
 
     await this.pool.query(
-      `UPDATE store_settings
-       SET store_name = $1, store_address = $2, store_phone = $3, receipt_footer = $4,
-           store_logo = $5, qris_image = $6, quick_notes = $7, platforms = $8,
-           blind_shift_close = $9, enable_shift = $10, enable_stock = $11, enable_ojol = $12,
-           enable_kitchen_ticket = $13
-       WHERE id = 1`,
+      `INSERT INTO store_settings (
+         id, store_name, store_address, store_phone, receipt_footer,
+         store_logo, qris_image, quick_notes, platforms,
+         blind_shift_close, enable_shift, enable_stock, enable_ojol, enable_kitchen_ticket
+       )
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+       ON CONFLICT (id) DO UPDATE SET
+         store_name = EXCLUDED.store_name,
+         store_address = EXCLUDED.store_address,
+         store_phone = EXCLUDED.store_phone,
+         receipt_footer = EXCLUDED.receipt_footer,
+         store_logo = EXCLUDED.store_logo,
+         qris_image = EXCLUDED.qris_image,
+         quick_notes = EXCLUDED.quick_notes,
+         platforms = EXCLUDED.platforms,
+         blind_shift_close = EXCLUDED.blind_shift_close,
+         enable_shift = EXCLUDED.enable_shift,
+         enable_stock = EXCLUDED.enable_stock,
+         enable_ojol = EXCLUDED.enable_ojol,
+         enable_kitchen_ticket = EXCLUDED.enable_kitchen_ticket`,
       [
+        storeId,
         next.storeName,
         next.storeAddress,
         next.storePhone,
@@ -1799,6 +2171,12 @@ export class PostgresDatabase implements DatabaseAdapter {
         next.enableKitchenTicket,
       ]
     );
+    if (settings.storeName?.trim()) {
+      await this.pool.query("UPDATE stores SET name = $1 WHERE id = $2", [
+        next.storeName,
+        storeId,
+      ]);
+    }
     return next;
   }
 
@@ -1918,37 +2296,44 @@ export class PostgresDatabase implements DatabaseAdapter {
     });
   }
 
-  async getActiveShift(): Promise<Shift | null> {
+  async getActiveShift(storeId: number): Promise<Shift | null> {
     await this.ensureInitialized();
     const res = await this.pool.query(
-      "SELECT * FROM shifts WHERE status = 'open' ORDER BY id DESC LIMIT 1"
+      "SELECT * FROM shifts WHERE store_id = $1 AND status = 'open' ORDER BY id DESC LIMIT 1",
+      [storeId]
     );
     const list = await this.hydrateShifts(res.rows);
     return list[0] ?? null;
   }
 
-  async getLastClosedShift(): Promise<Shift | null> {
+  async getLastClosedShift(storeId: number): Promise<Shift | null> {
     await this.ensureInitialized();
     const res = await this.pool.query(
-      "SELECT * FROM shifts WHERE status = 'closed' ORDER BY id DESC LIMIT 1"
+      "SELECT * FROM shifts WHERE store_id = $1 AND status = 'closed' ORDER BY id DESC LIMIT 1",
+      [storeId]
     );
     const list = await this.hydrateShifts(res.rows);
     return list[0] ?? null;
   }
 
-  async listShifts(limit = 50): Promise<Shift[]> {
+  async listShifts(storeId: number, limit = 50): Promise<Shift[]> {
     await this.ensureInitialized();
     const res = await this.pool.query(
-      "SELECT * FROM shifts ORDER BY id DESC LIMIT $1",
-      [limit]
+      "SELECT * FROM shifts WHERE store_id = $1 ORDER BY id DESC LIMIT $2",
+      [storeId, limit]
     );
     return this.hydrateShifts(res.rows);
   }
 
-  async openShift(input: OpenShiftInput, actor: SessionUser): Promise<Shift> {
+  async openShift(
+    storeId: number,
+    input: OpenShiftInput,
+    actor: SessionUser
+  ): Promise<Shift> {
     return this.withTx(async (client) => {
       const existing = await client.query(
-        "SELECT id, cashier_name FROM shifts WHERE status = 'open' FOR UPDATE"
+        "SELECT id, cashier_name FROM shifts WHERE store_id = $1 AND status = 'open' FOR UPDATE",
+        [storeId]
       );
       if (existing.rows.length > 0) {
         throw new AppError(
@@ -1957,9 +2342,9 @@ export class PostgresDatabase implements DatabaseAdapter {
         );
       }
       const res = await client.query(
-        `INSERT INTO shifts (cashier_id, cashier_name, opening_cash, status)
-         VALUES ($1, $2, $3, 'open') RETURNING *`,
-        [actor.userId, actor.name, Math.max(0, Math.round(input.openingCash))]
+        `INSERT INTO shifts (store_id, cashier_id, cashier_name, opening_cash, status)
+         VALUES ($1, $2, $3, $4, 'open') RETURNING *`,
+        [storeId, actor.userId, actor.name, Math.max(0, Math.round(input.openingCash))]
       );
       const list = await this.hydrateShifts(res.rows, client);
       return list[0];
@@ -1967,14 +2352,15 @@ export class PostgresDatabase implements DatabaseAdapter {
   }
 
   async addCashMovement(
+    storeId: number,
     shiftId: number,
     input: CreateCashMovementInput,
     actor: SessionUser
   ): Promise<ShiftCashMovement> {
     return this.withTx(async (client) => {
       const found = await client.query(
-        "SELECT id, status FROM shifts WHERE id = $1 FOR UPDATE",
-        [shiftId]
+        "SELECT id, status FROM shifts WHERE id = $1 AND store_id = $2 FOR UPDATE",
+        [shiftId, storeId]
       );
       if (found.rows.length === 0) {
         throw new AppError("Shift tidak ditemukan", 404);
@@ -2011,14 +2397,15 @@ export class PostgresDatabase implements DatabaseAdapter {
   }
 
   async closeShift(
+    storeId: number,
     shiftId: number,
     input: CloseShiftInput,
     actor: SessionUser
   ): Promise<Shift> {
     return this.withTx(async (client) => {
       const found = await client.query(
-        "SELECT * FROM shifts WHERE id = $1 FOR UPDATE",
-        [shiftId]
+        "SELECT * FROM shifts WHERE id = $1 AND store_id = $2 FOR UPDATE",
+        [shiftId, storeId]
       );
       if (found.rows.length === 0) {
         throw new AppError("Shift tidak ditemukan", 404);
@@ -2026,7 +2413,7 @@ export class PostgresDatabase implements DatabaseAdapter {
       if (found.rows[0].status !== "open") {
         throw new AppError("Shift ini sudah ditutup sebelumnya", 400);
       }
-      if (input.forceClose && actor.role !== "admin") {
+      if (input.forceClose && actor.role !== "admin" && actor.role !== "superadmin") {
         throw new AppError("Hanya Admin yang dapat menutup paksa shift", 403);
       }
 
@@ -2057,7 +2444,7 @@ export class PostgresDatabase implements DatabaseAdapter {
              expected_cash = $3, actual_cash = $4, discrepancy = $5,
              retained_cash = $6, deposit_cash = $7, notes = $8,
              status = 'closed', force_closed = $9
-         WHERE id = $10 RETURNING *`,
+         WHERE id = $10 AND store_id = $11 RETURNING *`,
         [
           actor.userId,
           actor.name,
@@ -2069,6 +2456,7 @@ export class PostgresDatabase implements DatabaseAdapter {
           notes,
           Boolean(input.forceClose),
           shiftId,
+          storeId,
         ]
       );
       const list = await this.hydrateShifts(updated.rows, client);
@@ -2077,17 +2465,18 @@ export class PostgresDatabase implements DatabaseAdapter {
   }
 
   async addShiftAdjustment(
+    storeId: number,
     shiftId: number,
     input: CreateShiftAdjustmentInput,
     actor: SessionUser
   ): Promise<ShiftAdjustment> {
     return this.withTx(async (client) => {
-      if (actor.role !== "admin") {
+      if (actor.role !== "admin" && actor.role !== "superadmin") {
         throw new AppError("Hanya Admin yang dapat membuat koreksi shift", 403);
       }
       const found = await client.query(
-        "SELECT id, status FROM shifts WHERE id = $1 FOR UPDATE",
-        [shiftId]
+        "SELECT id, status FROM shifts WHERE id = $1 AND store_id = $2 FOR UPDATE",
+        [shiftId, storeId]
       );
       if (found.rows.length === 0) {
         throw new AppError("Shift tidak ditemukan", 404);
@@ -2123,39 +2512,37 @@ export class PostgresDatabase implements DatabaseAdapter {
   }
 
   async resetDemoData(): Promise<void> {
+    // Only resets Store #1 (public demo store), never touches other registered stores or superadmin
     await this.withTx(async (client) => {
-      await client.query("DELETE FROM shift_adjustments");
-      await client.query("DELETE FROM shift_cash_movements");
-      await client.query("DELETE FROM shifts");
-      await client.query("DELETE FROM order_items");
-      await client.query("DELETE FROM orders");
-      await client.query("DELETE FROM stock_logs");
+      await client.query("DELETE FROM shifts WHERE store_id = 1");
+      await client.query("DELETE FROM orders WHERE store_id = 1");
+      await client.query("DELETE FROM stock_logs WHERE store_id = 1");
       await client.query("DELETE FROM rate_limits");
-      await client.query("DELETE FROM menus");
-      await client.query("DELETE FROM categories");
+      await client.query("DELETE FROM menus WHERE store_id = 1");
+      await client.query("DELETE FROM categories WHERE store_id = 1");
 
       for (const c of DEFAULT_CATEGORIES) {
         await client.query(
-          `INSERT INTO categories (slug, name, sort_order)
-           VALUES ($1, $2, $3)`,
+          `INSERT INTO categories (store_id, slug, name, sort_order)
+           VALUES (1, $1, $2, $3)`,
           [c.slug, c.name, c.sortOrder]
         );
       }
 
       for (const m of DEFAULT_MENUS) {
         await client.query(
-          `INSERT INTO menus (name, category, price, track_stock, stock, is_active, sort_order)
-           VALUES ($1, $2, $3, $4, $5, TRUE, $6)`,
+          `INSERT INTO menus (store_id, name, category, price, track_stock, stock, is_active, sort_order)
+           VALUES (1, $1, $2, $3, $4, $5, TRUE, $6)`,
           [m.name, m.category, m.price, m.trackStock, m.stock, m.sortOrder]
         );
       }
 
       await client.query(
-        "DELETE FROM users WHERE LOWER(username) NOT IN ('admin', 'kasir')"
+        "DELETE FROM users WHERE store_id = 1 AND role <> 'superadmin' AND LOWER(username) NOT IN ('admin', 'kasir')"
       );
       await client.query(
-        `INSERT INTO users (username, name, role, password_hash, is_active)
-         VALUES ($1, $2, 'admin', $3, TRUE), ($4, $5, 'kasir', $6, TRUE)
+        `INSERT INTO users (store_id, username, email, name, role, password_hash, is_active)
+         VALUES (1, $1, '', $2, 'admin', $3, TRUE), (1, $4, '', $5, 'kasir', $6, TRUE)
          ON CONFLICT (username) DO UPDATE SET
            name = EXCLUDED.name,
            role = EXCLUDED.role,
@@ -2172,7 +2559,7 @@ export class PostgresDatabase implements DatabaseAdapter {
         ]
       );
       await client.query(
-        "UPDATE store_settings SET quick_notes = $1, platforms = $2, enable_shift = TRUE, enable_stock = TRUE, enable_ojol = TRUE WHERE id = 1",
+        "UPDATE store_settings SET quick_notes = $1, platforms = $2, enable_shift = TRUE, enable_stock = TRUE, enable_ojol = TRUE, enable_kitchen_ticket = FALSE WHERE id = 1",
         [JSON.stringify(DEFAULT_QUICK_NOTES), JSON.stringify(DEFAULT_PLATFORMS)]
       );
     });

@@ -26,6 +26,7 @@ import type {
   Order,
   OrderItem,
   OrderStatus,
+  RegisterStoreInput,
   SalesReport,
   SessionUser,
   SetOpeningStockItem,
@@ -33,6 +34,7 @@ import type {
   ShiftAdjustment,
   ShiftCashMovement,
   StockLog,
+  Store,
   StoreSettings,
   UpdateMenuInput,
   UpdateUserInput,
@@ -54,10 +56,24 @@ import {
   DEFAULT_MENUS,
   DEFAULT_QUICK_NOTES,
   DEFAULT_STORE_SETTINGS,
+  STARTER_CATEGORIES,
 } from "./seed";
+
+interface StoredMenu extends Menu {
+  storeId?: number;
+}
+
+interface StoredOrder extends Order {
+  storeId?: number;
+}
+
+interface StoredStockLog extends StockLog {
+  storeId?: number;
+}
 
 interface StoredShift {
   id: number;
+  storeId?: number;
   cashierId: number;
   cashierName: string;
   openedAt: string;
@@ -77,6 +93,7 @@ interface StoredShift {
 
 interface LocalStoreData {
   counters: {
+    stores?: number;
     users: number;
     menus: number;
     orders: number;
@@ -86,15 +103,18 @@ interface LocalStoreData {
     cashMovements?: number;
     shiftAdjustments?: number;
   };
+  stores?: Store[];
   categories?: CategoryItem[];
+  categoriesByStore?: Record<number, CategoryItem[]>;
   users: UserRecord[];
-  menus: Menu[];
-  orders: Order[];
-  stockLogs: StockLog[];
+  menus: StoredMenu[];
+  orders: StoredOrder[];
+  stockLogs: StoredStockLog[];
   shifts?: StoredShift[];
   cashMovements?: ShiftCashMovement[];
   shiftAdjustments?: ShiftAdjustment[];
   settings: StoreSettings;
+  settingsByStore?: Record<number, StoreSettings>;
 }
 
 const DATA_DIR = path.join(process.cwd(), ".local-data");
@@ -103,7 +123,9 @@ const DATA_FILE = path.join(DATA_DIR, "db.json");
 function stripPassword(user: UserRecord): User {
   return {
     id: user.id,
+    storeId: user.storeId || 1,
     username: user.username,
+    email: user.email || "",
     name: user.name,
     role: user.role,
     isActive: user.isActive !== false,
@@ -113,10 +135,28 @@ function stripPassword(user: UserRecord): User {
 
 function buildInitialData(): LocalStoreData {
   const now = new Date().toISOString();
+  const saUsername = (process.env.SUPERADMIN_USERNAME || "superadmin")
+    .trim()
+    .toLowerCase();
+  const saPassword = process.env.SUPERADMIN_PASSWORD || "superadmin123";
+
+  const stores: Store[] = [
+    {
+      id: 1,
+      name: DEFAULT_STORE_SETTINGS.storeName,
+      slug: "warung-pos",
+      isActive: true,
+      isDemo: true,
+      createdAt: now,
+    },
+  ];
+
   const users: UserRecord[] = [
     {
       id: 1,
+      storeId: 1,
       username: "admin",
+      email: "",
       name: "Admin Utama",
       role: "admin",
       isActive: true,
@@ -125,17 +165,31 @@ function buildInitialData(): LocalStoreData {
     },
     {
       id: 2,
+      storeId: 1,
       username: "kasir",
+      email: "",
       name: "Kasir 1",
       role: "kasir",
       isActive: true,
       passwordHash: hashPassword("kasir123"),
       createdAt: now,
     },
+    {
+      id: 3,
+      storeId: 1,
+      username: saUsername,
+      email: "",
+      name: "Super Admin",
+      role: "superadmin",
+      isActive: true,
+      passwordHash: hashPassword(saPassword),
+      createdAt: now,
+    },
   ];
 
-  const menus: Menu[] = DEFAULT_MENUS.map((m, idx) => ({
+  const menus: StoredMenu[] = DEFAULT_MENUS.map((m, idx) => ({
     id: idx + 1,
+    storeId: 1,
     name: m.name,
     category: m.category,
     price: m.price,
@@ -146,10 +200,11 @@ function buildInitialData(): LocalStoreData {
     createdAt: now,
   }));
 
-  const stockLogs: StockLog[] = menus
+  const stockLogs: StoredStockLog[] = menus
     .filter((m) => m.trackStock && m.stock > 0)
     .map((m, idx) => ({
       id: idx + 1,
+      storeId: 1,
       menuId: m.id,
       menuName: m.name,
       changeAmount: m.stock,
@@ -162,23 +217,26 @@ function buildInitialData(): LocalStoreData {
 
   return {
     counters: {
+      stores: 1,
       users: users.length,
       menus: menus.length,
       orders: 0,
       orderItems: 0,
       stockLogs: stockLogs.length,
     },
-    categories: DEFAULT_CATEGORIES.map((c) => ({ ...c })),
+    stores,
+    categoriesByStore: { 1: DEFAULT_CATEGORIES.map((c) => ({ ...c })) },
     users,
     menus,
     orders: [],
     stockLogs,
     settings: { ...DEFAULT_STORE_SETTINGS },
+    settingsByStore: { 1: { ...DEFAULT_STORE_SETTINGS } },
   };
 }
 
 export class LocalJsonDatabase implements DatabaseAdapter {
-  readonly adapterVersion = 17;
+  readonly adapterVersion = 18;
   private writeQueue: Promise<unknown> = Promise.resolve();
   private rateLimits = new Map<string, { count: number; resetAt: number }>();
 
@@ -186,15 +244,66 @@ export class LocalJsonDatabase implements DatabaseAdapter {
     try {
       const raw = await fs.readFile(DATA_FILE, "utf8");
       const data = JSON.parse(raw) as LocalStoreData;
+      const now = new Date().toISOString();
+      if (!Array.isArray(data.stores) || data.stores.length === 0) {
+        data.stores = [
+          {
+            id: 1,
+            name: data.settings?.storeName || DEFAULT_STORE_SETTINGS.storeName,
+            slug: "warung-pos",
+            isActive: true,
+            isDemo: true,
+            createdAt: now,
+          },
+        ];
+      }
+      data.counters.stores = Math.max(
+        data.counters.stores ?? 1,
+        ...data.stores.map((s) => s.id)
+      );
+      if (!data.settingsByStore) {
+        data.settingsByStore = {
+          1: { ...DEFAULT_STORE_SETTINGS, ...(data.settings ?? {}) },
+        };
+      }
+      if (!data.categoriesByStore) {
+        data.categoriesByStore = {
+          1:
+            Array.isArray(data.categories) && data.categories.length > 0
+              ? data.categories
+              : DEFAULT_CATEGORIES.map((c) => ({ ...c })),
+        };
+      }
       for (const u of data.users) {
+        if (!u.storeId) u.storeId = 1;
+        if (u.email === undefined) u.email = "";
         if (u.isActive === undefined) u.isActive = true;
       }
+      if (!data.users.some((u) => u.role === "superadmin")) {
+        const saUsername = (process.env.SUPERADMIN_USERNAME || "superadmin")
+          .trim()
+          .toLowerCase();
+        const saPassword = process.env.SUPERADMIN_PASSWORD || "superadmin123";
+        data.users.push({
+          id: ++data.counters.users,
+          storeId: 1,
+          username: saUsername,
+          email: "",
+          name: "Super Admin",
+          role: "superadmin",
+          isActive: true,
+          passwordHash: hashPassword(saPassword),
+          createdAt: now,
+        });
+      }
       for (const m of data.menus) {
+        if (!m.storeId) m.storeId = 1;
         if (m.isArchived === undefined) m.isArchived = false;
         if (!m.platformPrices) m.platformPrices = {};
         if (!Array.isArray(m.bundleItems)) m.bundleItems = [];
       }
       for (const o of data.orders) {
+        if (!o.storeId) o.storeId = 1;
         o.channel = o.channel || DIRECT_CHANNEL;
         o.channelName =
           o.channelName ||
@@ -203,7 +312,13 @@ export class LocalJsonDatabase implements DatabaseAdapter {
         o.commissionPct = o.commissionPct ?? 0;
         o.shiftId = o.shiftId ?? null;
       }
+      for (const l of data.stockLogs) {
+        if (!l.storeId) l.storeId = 1;
+      }
       data.shifts = Array.isArray(data.shifts) ? data.shifts : [];
+      for (const s of data.shifts) {
+        if (!s.storeId) s.storeId = 1;
+      }
       data.cashMovements = Array.isArray(data.cashMovements)
         ? data.cashMovements
         : [];
@@ -236,10 +351,191 @@ export class LocalJsonDatabase implements DatabaseAdapter {
     return next;
   }
 
-  async findUserByUsername(username: string): Promise<UserRecord | null> {
+  private getStoreSettingsObj(data: LocalStoreData, storeId: number): StoreSettings {
+    if (!data.settingsByStore) {
+      data.settingsByStore = { 1: { ...DEFAULT_STORE_SETTINGS, ...data.settings } };
+    }
+    if (!data.settingsByStore[storeId]) {
+      const store = (data.stores ?? []).find((s) => s.id === storeId);
+      data.settingsByStore[storeId] = {
+        ...DEFAULT_STORE_SETTINGS,
+        storeName: store?.name || DEFAULT_STORE_SETTINGS.storeName,
+        storeAddress: "",
+        storePhone: "",
+      };
+    }
+    return data.settingsByStore[storeId];
+  }
+
+  async registerStore(
+    input: RegisterStoreInput
+  ): Promise<{ store: Store; user: User }> {
+    return this.withLock((data) => {
+      const username = input.username.trim().toLowerCase();
+      const email = input.email.trim().toLowerCase();
+      const storeName = input.storeName.trim();
+      const ownerName = input.ownerName.trim();
+
+      if (data.users.some((u) => u.username.toLowerCase() === username)) {
+        throw new AppError("Username sudah digunakan. Pilih username lain.", 409);
+      }
+      if (data.users.some((u) => u.email && u.email.toLowerCase() === email)) {
+        throw new AppError(
+          "Email sudah terdaftar. Silakan login atau pakai email lain.",
+          409
+        );
+      }
+
+      const now = new Date().toISOString();
+      const storeId = (data.counters.stores ?? 1) + 1;
+      data.counters.stores = storeId;
+      const baseSlug = slugifyCategory(storeName) || "warung";
+      let slug = baseSlug;
+      if ((data.stores ?? []).some((s) => s.slug === slug)) {
+        slug = `${baseSlug}-${Math.floor(1000 + Math.random() * 9000)}`;
+      }
+
+      const store: Store = {
+        id: storeId,
+        name: storeName,
+        slug,
+        isActive: true,
+        isDemo: false,
+        createdAt: now,
+      };
+      data.stores = data.stores ?? [];
+      data.stores.push(store);
+
+      data.settingsByStore = data.settingsByStore ?? {};
+      data.settingsByStore[storeId] = {
+        ...DEFAULT_STORE_SETTINGS,
+        storeName,
+        storeAddress: "",
+        storePhone: "",
+        quickNotes: [...DEFAULT_QUICK_NOTES],
+        platforms: DEFAULT_PLATFORMS.map((p) => ({ ...p })),
+      };
+
+      const user: UserRecord = {
+        id: ++data.counters.users,
+        storeId,
+        username,
+        email,
+        name: ownerName,
+        role: "admin",
+        isActive: true,
+        passwordHash: hashPassword(input.password),
+        createdAt: now,
+      };
+      data.users.push(user);
+
+      data.categoriesByStore = data.categoriesByStore ?? {};
+      data.categoriesByStore[storeId] = (
+        input.seedSampleMenus ? DEFAULT_CATEGORIES : STARTER_CATEGORIES
+      ).map((c) => ({ ...c }));
+
+      if (input.seedSampleMenus) {
+        for (const m of DEFAULT_MENUS) {
+          const menu: StoredMenu = {
+            id: ++data.counters.menus,
+            storeId,
+            name: m.name,
+            category: m.category,
+            price: m.price,
+            trackStock: m.trackStock,
+            stock: m.stock,
+            isActive: true,
+            isArchived: false,
+            platformPrices: {},
+            bundleItems: [],
+            sortOrder: m.sortOrder,
+            imageUrl: "",
+            createdAt: now,
+          };
+          data.menus.push(menu);
+          if (menu.trackStock && menu.stock > 0) {
+            data.stockLogs.push({
+              id: ++data.counters.stockLogs,
+              storeId,
+              menuId: menu.id,
+              menuName: menu.name,
+              changeAmount: menu.stock,
+              stockAfter: menu.stock,
+              reason: "restock",
+              note: "Stok awal contoh",
+              createdByName: "Sistem",
+              createdAt: now,
+            });
+          }
+        }
+      }
+
+      return { store, user: stripPassword(user) };
+    });
+  }
+
+  async listStores(): Promise<Store[]> {
     const data = await this.readData();
-    const normalized = username.trim().toLowerCase();
-    return data.users.find((u) => u.username.toLowerCase() === normalized) ?? null;
+    return (data.stores ?? []).map((s) => {
+      const storeUsers = data.users.filter(
+        (u) => (u.storeId || 1) === s.id && u.role !== "superadmin"
+      );
+      const owner = storeUsers.find((u) => u.role === "admin");
+      const storeMenus = data.menus.filter(
+        (m) => (m.storeId || 1) === s.id && !m.isArchived
+      );
+      const storeOrders = data.orders.filter(
+        (o) => (o.storeId || 1) === s.id && o.status === "completed"
+      );
+      return {
+        ...s,
+        ownerName: owner?.name,
+        ownerEmail: owner?.email,
+        usersCount: storeUsers.length,
+        menusCount: storeMenus.length,
+        ordersCount: storeOrders.length,
+        totalRevenue: storeOrders.reduce((sum, o) => sum + o.totalAmount, 0),
+      };
+    });
+  }
+
+  async getStoreById(storeId: number): Promise<Store | null> {
+    const data = await this.readData();
+    return (data.stores ?? []).find((s) => s.id === storeId) ?? null;
+  }
+
+  async updateStore(
+    storeId: number,
+    input: { isActive?: boolean; name?: string }
+  ): Promise<Store> {
+    return this.withLock((data) => {
+      const store = (data.stores ?? []).find((s) => s.id === storeId);
+      if (!store) throw new AppError("Warung tidak ditemukan", 404);
+      if (store.id === 1 && input.isActive === false) {
+        throw new AppError("Warung utama (#1) tidak dapat dinonaktifkan", 400);
+      }
+      if (input.isActive !== undefined) {
+        store.isActive = Boolean(input.isActive);
+      }
+      if (input.name?.trim()) {
+        store.name = input.name.trim();
+        const st = this.getStoreSettingsObj(data, storeId);
+        st.storeName = store.name;
+      }
+      return { ...store };
+    });
+  }
+
+  async findUserByUsername(identifier: string): Promise<UserRecord | null> {
+    const data = await this.readData();
+    const normalized = identifier.trim().toLowerCase();
+    return (
+      data.users.find(
+        (u) =>
+          u.username.toLowerCase() === normalized ||
+          (u.email && u.email.toLowerCase() === normalized)
+      ) ?? null
+    );
   }
 
   async findUserById(id: number): Promise<UserRecord | null> {
@@ -263,14 +559,17 @@ export class LocalJsonDatabase implements DatabaseAdapter {
     return { allowed: existing.count <= maxAttempts, retryAfterSec };
   }
 
-  async listUsers(): Promise<User[]> {
+  async listUsers(storeId: number): Promise<User[]> {
     const data = await this.readData();
-    return data.users.map(stripPassword);
+    return data.users
+      .filter((u) => (u.storeId || 1) === storeId && u.role !== "superadmin")
+      .map(stripPassword);
   }
 
-  async createUser(input: CreateUserInput): Promise<User> {
+  async createUser(storeId: number, input: CreateUserInput): Promise<User> {
     return this.withLock((data) => {
       const username = input.username.trim().toLowerCase();
+      const email = (input.email ?? "").trim().toLowerCase();
       if (!username || username.length < 3) {
         throw new AppError("Username minimal 3 karakter", 400);
       }
@@ -283,9 +582,14 @@ export class LocalJsonDatabase implements DatabaseAdapter {
       if (data.users.some((u) => u.username.toLowerCase() === username)) {
         throw new AppError("Username sudah digunakan", 409);
       }
+      if (email && data.users.some((u) => u.email && u.email.toLowerCase() === email)) {
+        throw new AppError("Email sudah digunakan", 409);
+      }
       const user: UserRecord = {
         id: ++data.counters.users,
+        storeId,
         username,
+        email,
         name: input.name.trim(),
         role: input.role,
         isActive: true,
@@ -298,12 +602,15 @@ export class LocalJsonDatabase implements DatabaseAdapter {
   }
 
   async updateUser(
+    storeId: number,
     id: number,
     input: UpdateUserInput,
     actorId: number
   ): Promise<User> {
     return this.withLock((data) => {
-      const user = data.users.find((u) => u.id === id);
+      const user = data.users.find(
+        (u) => u.id === id && (u.storeId || 1) === storeId
+      );
       if (!user) throw new AppError("Pengguna tidak ditemukan", 404);
 
       const isDeactivating = input.isActive === false && user.isActive !== false;
@@ -316,7 +623,10 @@ export class LocalJsonDatabase implements DatabaseAdapter {
         (isDeactivating && user.role === "admin")
       ) {
         const activeAdmins = data.users.filter(
-          (u) => u.role === "admin" && u.isActive !== false
+          (u) =>
+            (u.storeId || 1) === storeId &&
+            u.role === "admin" &&
+            u.isActive !== false
         ).length;
         if (activeAdmins <= 1) {
           throw new AppError("Minimal harus ada 1 akun Admin aktif", 400);
@@ -324,6 +634,19 @@ export class LocalJsonDatabase implements DatabaseAdapter {
         if (input.role && input.role !== "admin" && user.id === actorId) {
           throw new AppError("Tidak dapat menurunkan role akun sendiri", 400);
         }
+      }
+
+      if (input.email !== undefined) {
+        const email = input.email.trim().toLowerCase();
+        if (
+          email &&
+          data.users.some(
+            (u) => u.id !== id && u.email && u.email.toLowerCase() === email
+          )
+        ) {
+          throw new AppError("Email sudah digunakan akun lain", 409);
+        }
+        user.email = email;
       }
 
       let credentialsChanged = false;
@@ -353,15 +676,22 @@ export class LocalJsonDatabase implements DatabaseAdapter {
     });
   }
 
-  async deleteUser(id: number, actorId: number): Promise<void> {
+  async deleteUser(storeId: number, id: number, actorId: number): Promise<void> {
     return this.withLock((data) => {
       if (id === actorId) {
         throw new AppError("Tidak dapat menghapus akun yang sedang dipakai", 400);
       }
-      const idx = data.users.findIndex((u) => u.id === id);
+      const idx = data.users.findIndex(
+        (u) => u.id === id && (u.storeId || 1) === storeId
+      );
       if (idx === -1) throw new AppError("Pengguna tidak ditemukan", 404);
+      if (data.users[idx].role === "superadmin") {
+        throw new AppError("Akun Super Admin tidak dapat dihapus", 403);
+      }
       if (data.users[idx].role === "admin") {
-        const adminCount = data.users.filter((u) => u.role === "admin").length;
+        const adminCount = data.users.filter(
+          (u) => (u.storeId || 1) === storeId && u.role === "admin"
+        ).length;
         if (adminCount <= 1) {
           throw new AppError("Minimal harus ada 1 akun Admin", 400);
         }
@@ -370,20 +700,28 @@ export class LocalJsonDatabase implements DatabaseAdapter {
     });
   }
 
-  private ensureCategories(data: LocalStoreData): CategoryItem[] {
-    if (!Array.isArray(data.categories) || data.categories.length === 0) {
-      data.categories = DEFAULT_CATEGORIES.map((c) => ({ ...c }));
+  private ensureCategories(data: LocalStoreData, storeId: number): CategoryItem[] {
+    if (!data.categoriesByStore) {
+      data.categoriesByStore = {};
     }
-    return data.categories;
+    if (
+      !Array.isArray(data.categoriesByStore[storeId]) ||
+      data.categoriesByStore[storeId].length === 0
+    ) {
+      data.categoriesByStore[storeId] = (
+        storeId === 1 ? DEFAULT_CATEGORIES : STARTER_CATEGORIES
+      ).map((c) => ({ ...c }));
+    }
+    return data.categoriesByStore[storeId];
   }
 
-  async listCategories(): Promise<CategoryItem[]> {
+  async listCategories(storeId: number): Promise<CategoryItem[]> {
     const data = await this.readData();
-    const categories = this.ensureCategories(data);
+    const categories = this.ensureCategories(data, storeId);
     return [...categories].sort((a, b) => a.sortOrder - b.sortOrder);
   }
 
-  async createCategory(rawName: string): Promise<CategoryItem> {
+  async createCategory(storeId: number, rawName: string): Promise<CategoryItem> {
     return this.withLock((data) => {
       const name = rawName.trim();
       if (!name || name.length < 2) {
@@ -396,7 +734,7 @@ export class LocalJsonDatabase implements DatabaseAdapter {
       if (!slug) {
         throw new AppError("Nama kategori harus mengandung huruf atau angka", 400);
       }
-      const categories = this.ensureCategories(data);
+      const categories = this.ensureCategories(data, storeId);
       if (
         categories.some(
           (c) =>
@@ -420,9 +758,9 @@ export class LocalJsonDatabase implements DatabaseAdapter {
     });
   }
 
-  async deleteCategory(slug: string): Promise<void> {
+  async deleteCategory(storeId: number, slug: string): Promise<void> {
     return this.withLock((data) => {
-      const categories = this.ensureCategories(data);
+      const categories = this.ensureCategories(data, storeId);
       const idx = categories.findIndex((c) => c.slug === slug);
       if (idx === -1) {
         throw new AppError("Kategori tidak ditemukan", 404);
@@ -430,7 +768,9 @@ export class LocalJsonDatabase implements DatabaseAdapter {
       if (categories.length <= 1) {
         throw new AppError("Minimal harus ada 1 kategori aktif", 400);
       }
-      const usedCount = data.menus.filter((m) => m.category === slug).length;
+      const usedCount = data.menus.filter(
+        (m) => (m.storeId || 1) === storeId && m.category === slug
+      ).length;
       if (usedCount > 0) {
         throw new AppError(
           `Kategori masih dipakai oleh ${usedCount} menu. Ubah kategori menu tersebut terlebih dahulu.`,
@@ -442,12 +782,14 @@ export class LocalJsonDatabase implements DatabaseAdapter {
   }
 
   async listMenus(
+    storeId: number,
     includeInactive = false,
     includeArchived = false
   ): Promise<Menu[]> {
     const data = await this.readData();
     return data.menus
       .filter((m) => {
+        if ((m.storeId || 1) !== storeId) return false;
         if (!includeArchived && m.isArchived) return false;
         if (!includeInactive && !m.isActive) return false;
         return true;
@@ -455,8 +797,13 @@ export class LocalJsonDatabase implements DatabaseAdapter {
       .sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id);
   }
 
-  async createMenu(input: CreateMenuInput, actor: SessionUser): Promise<Menu> {
+  async createMenu(
+    storeId: number,
+    input: CreateMenuInput,
+    actor: SessionUser
+  ): Promise<Menu> {
     return this.withLock((data) => {
+      const storeMenus = data.menus.filter((m) => (m.storeId || 1) === storeId);
       const name = input.name.trim();
       if (!name || name.length < 2) {
         throw new AppError("Nama menu minimal 2 karakter", 400);
@@ -465,7 +812,7 @@ export class LocalJsonDatabase implements DatabaseAdapter {
         throw new AppError("Nama menu maksimal 50 karakter", 400);
       }
       if (
-        data.menus.some(
+        storeMenus.some(
           (m) => !m.isArchived && m.name.trim().toLowerCase() === name.toLowerCase()
         )
       ) {
@@ -479,7 +826,7 @@ export class LocalJsonDatabase implements DatabaseAdapter {
       }
       const bundleItems = input.bundleItems ?? [];
       for (const bi of bundleItems) {
-        const comp = data.menus.find((m) => m.id === bi.menuId && !m.isArchived);
+        const comp = storeMenus.find((m) => m.id === bi.menuId && !m.isArchived);
         if (!comp) {
           throw new AppError("Salah satu menu komponen paket tidak ditemukan", 400);
         }
@@ -491,8 +838,9 @@ export class LocalJsonDatabase implements DatabaseAdapter {
       const trackStock = isBundle ? false : Boolean(input.trackStock);
       const initialStock = trackStock ? Math.max(0, Math.floor(input.stock ?? 0)) : 0;
       const now = new Date().toISOString();
-      const menu: Menu = {
+      const menu: StoredMenu = {
         id: ++data.counters.menus,
+        storeId,
         name,
         category: input.category,
         price: Math.round(input.price),
@@ -502,7 +850,7 @@ export class LocalJsonDatabase implements DatabaseAdapter {
         isArchived: false,
         platformPrices: input.platformPrices ?? {},
         bundleItems,
-        sortOrder: input.sortOrder ?? data.menus.length + 1,
+        sortOrder: input.sortOrder ?? storeMenus.length + 1,
         imageUrl: input.imageUrl ?? "",
         createdAt: now,
       };
@@ -511,6 +859,7 @@ export class LocalJsonDatabase implements DatabaseAdapter {
       if (menu.trackStock && initialStock > 0) {
         data.stockLogs.push({
           id: ++data.counters.stockLogs,
+          storeId,
           menuId: menu.id,
           menuName: menu.name,
           changeAmount: initialStock,
@@ -526,9 +875,14 @@ export class LocalJsonDatabase implements DatabaseAdapter {
     });
   }
 
-  async updateMenu(id: number, input: UpdateMenuInput): Promise<Menu> {
+  async updateMenu(
+    storeId: number,
+    id: number,
+    input: UpdateMenuInput
+  ): Promise<Menu> {
     return this.withLock((data) => {
-      const menu = data.menus.find((m) => m.id === id);
+      const storeMenus = data.menus.filter((m) => (m.storeId || 1) === storeId);
+      const menu = storeMenus.find((m) => m.id === id);
       if (!menu) throw new AppError("Menu tidak ditemukan", 404);
 
       if (input.name !== undefined) {
@@ -540,7 +894,7 @@ export class LocalJsonDatabase implements DatabaseAdapter {
           throw new AppError("Nama menu maksimal 50 karakter", 400);
         }
         if (
-          data.menus.some(
+          storeMenus.some(
             (m) =>
               m.id !== id &&
               !m.isArchived &&
@@ -566,7 +920,7 @@ export class LocalJsonDatabase implements DatabaseAdapter {
           if (bi.menuId === id) {
             throw new AppError("Paket tidak boleh berisi dirinya sendiri", 400);
           }
-          const comp = data.menus.find((m) => m.id === bi.menuId);
+          const comp = storeMenus.find((m) => m.id === bi.menuId);
           if (!comp) {
             throw new AppError("Salah satu menu komponen paket tidak ditemukan", 400);
           }
@@ -601,15 +955,19 @@ export class LocalJsonDatabase implements DatabaseAdapter {
     });
   }
 
-  async deleteMenu(id: number): Promise<void> {
+  async deleteMenu(storeId: number, id: number): Promise<void> {
     return this.withLock((data) => {
-      const menu = data.menus.find((m) => m.id === id);
+      const menu = data.menus.find(
+        (m) => m.id === id && (m.storeId || 1) === storeId
+      );
       if (!menu) throw new AppError("Menu tidak ditemukan", 404);
-      data.menus = data.menus.filter((m) => m.id !== id);
+      data.menus = data.menus.filter(
+        (m) => !(m.id === id && (m.storeId || 1) === storeId)
+      );
     });
   }
 
-  async reorderMenus(orderedIds: number[]): Promise<void> {
+  async reorderMenus(storeId: number, orderedIds: number[]): Promise<void> {
     return this.withLock((data) => {
       if (!Array.isArray(orderedIds) || orderedIds.length === 0) {
         throw new AppError("Urutan menu tidak valid", 400);
@@ -618,27 +976,34 @@ export class LocalJsonDatabase implements DatabaseAdapter {
       orderedIds.forEach((id, idx) => rank.set(Number(id), idx + 1));
       let fallback = orderedIds.length + 1;
       for (const menu of data.menus) {
+        if ((menu.storeId || 1) !== storeId) continue;
         const nextOrder = rank.get(menu.id);
         menu.sortOrder = nextOrder !== undefined ? nextOrder : fallback++;
       }
     });
   }
 
-  async adjustStock(input: AdjustStockInput, actor: SessionUser): Promise<Menu> {
-    const results = await this.adjustStockBatch([input], actor);
+  async adjustStock(
+    storeId: number,
+    input: AdjustStockInput,
+    actor: SessionUser
+  ): Promise<Menu> {
+    const results = await this.adjustStockBatch(storeId, [input], actor);
     return results[0];
   }
 
   async adjustStockBatch(
+    storeId: number,
     inputs: AdjustStockInput[],
     actor: SessionUser
   ): Promise<Menu[]> {
     return this.withLock((data) => {
       if (!inputs.length) throw new AppError("Daftar penyesuaian stok kosong", 400);
 
-      // Validate all first
       for (const item of inputs) {
-        const menu = data.menus.find((m) => m.id === item.menuId);
+        const menu = data.menus.find(
+          (m) => m.id === item.menuId && (m.storeId || 1) === storeId
+        );
         if (!menu) throw new AppError("Menu tidak ditemukan", 404);
         if (!menu.trackStock) {
           throw new AppError(`Menu "${menu.name}" tidak menggunakan pelacakan stok`, 400);
@@ -659,11 +1024,14 @@ export class LocalJsonDatabase implements DatabaseAdapter {
       const updated: Menu[] = [];
 
       for (const item of inputs) {
-        const menu = data.menus.find((m) => m.id === item.menuId)!;
+        const menu = data.menus.find(
+          (m) => m.id === item.menuId && (m.storeId || 1) === storeId
+        )!;
         const delta = Math.trunc(item.changeAmount);
         menu.stock += delta;
         data.stockLogs.push({
           id: ++data.counters.stockLogs,
+          storeId,
           menuId: menu.id,
           menuName: menu.name,
           changeAmount: delta,
@@ -681,6 +1049,7 @@ export class LocalJsonDatabase implements DatabaseAdapter {
   }
 
   async setDailyOpeningStock(
+    storeId: number,
     items: SetOpeningStockItem[],
     actor: SessionUser
   ): Promise<Menu[]> {
@@ -689,7 +1058,9 @@ export class LocalJsonDatabase implements DatabaseAdapter {
         throw new AppError("Daftar stok awal kosong", 400);
       }
       for (const item of items) {
-        const menu = data.menus.find((m) => m.id === item.menuId);
+        const menu = data.menus.find(
+          (m) => m.id === item.menuId && (m.storeId || 1) === storeId
+        );
         if (!menu) throw new AppError("Menu tidak ditemukan", 404);
         if (!menu.trackStock) {
           throw new AppError(
@@ -704,7 +1075,9 @@ export class LocalJsonDatabase implements DatabaseAdapter {
       const updated: Menu[] = [];
 
       for (const item of items) {
-        const menu = data.menus.find((m) => m.id === item.menuId)!;
+        const menu = data.menus.find(
+          (m) => m.id === item.menuId && (m.storeId || 1) === storeId
+        )!;
         const target = Math.max(0, Math.trunc(item.openingStock));
         const delta = target - menu.stock;
         menu.stock = target;
@@ -714,6 +1087,7 @@ export class LocalJsonDatabase implements DatabaseAdapter {
         if (delta !== 0) {
           data.stockLogs.push({
             id: ++data.counters.stockLogs,
+            storeId,
             menuId: menu.id,
             menuName: menu.name,
             changeAmount: delta,
@@ -731,18 +1105,26 @@ export class LocalJsonDatabase implements DatabaseAdapter {
     });
   }
 
-  async listStockLogs(limit = 50): Promise<StockLog[]> {
+  async listStockLogs(storeId: number, limit = 50): Promise<StockLog[]> {
     const data = await this.readData();
-    return [...data.stockLogs]
+    return data.stockLogs
+      .filter((l) => (l.storeId || 1) === storeId)
       .sort((a, b) => b.id - a.id)
       .slice(0, limit);
   }
 
-  async createOrder(input: CreateOrderInput, actor: SessionUser): Promise<Order> {
+  async createOrder(
+    storeId: number,
+    input: CreateOrderInput,
+    actor: SessionUser
+  ): Promise<Order> {
     return this.withLock((data) => {
       if (!input.items || input.items.length === 0) {
         throw new AppError("Pesanan minimal harus memiliki 1 menu", 400);
       }
+
+      const storeSettings = this.getStoreSettingsObj(data, storeId);
+      const storeMenus = data.menus.filter((m) => (m.storeId || 1) === storeId);
 
       // Merge duplicate menuIds while preserving per-item notes
       const merged = new Map<number, { qty: number; notes: string }>();
@@ -763,12 +1145,15 @@ export class LocalJsonDatabase implements DatabaseAdapter {
         }
       }
 
-      const shiftEnabled = data.settings.enableShift !== false;
-      const stockEnabled = data.settings.enableStock !== false;
-      const ojolEnabled = data.settings.enableOjol !== false;
+      const shiftEnabled = storeSettings.enableShift !== false;
+      const stockEnabled = storeSettings.enableStock !== false;
+      const ojolEnabled = storeSettings.enableOjol !== false;
 
       const activeShift = shiftEnabled
-        ? [...(data.shifts ?? [])].reverse().find((s) => s.status === "open") ?? null
+        ? [...(data.shifts ?? [])]
+            .reverse()
+            .find((s) => (s.storeId || 1) === storeId && s.status === "open") ??
+          null
         : null;
       if (shiftEnabled && !activeShift) {
         throw new AppError(
@@ -788,8 +1173,8 @@ export class LocalJsonDatabase implements DatabaseAdapter {
         }
         const platform = resolvePlatform(
           {
-            platforms: Array.isArray(data.settings.platforms)
-              ? data.settings.platforms
+            platforms: Array.isArray(storeSettings.platforms)
+              ? storeSettings.platforms
               : DEFAULT_PLATFORMS,
           },
           channel
@@ -823,7 +1208,7 @@ export class LocalJsonDatabase implements DatabaseAdapter {
       const stockNeeds = new Map<number, { menu: Menu; qty: number; viaBundles: Set<string> }>();
 
       for (const [menuId, { qty, notes: itemNotes }] of merged.entries()) {
-        const menu = data.menus.find(
+        const menu = storeMenus.find(
           (m) => m.id === menuId && m.isActive && !m.isArchived
         );
         if (!menu) {
@@ -837,7 +1222,7 @@ export class LocalJsonDatabase implements DatabaseAdapter {
           const bundleItems = menu.bundleItems ?? [];
           if (bundleItems.length > 0) {
             for (const bi of bundleItems) {
-              const comp = data.menus.find((m) => m.id === bi.menuId);
+              const comp = storeMenus.find((m) => m.id === bi.menuId);
               if (comp && comp.trackStock) {
                 const need = bi.quantity * qty;
                 const entry = stockNeeds.get(comp.id) ?? {
@@ -884,7 +1269,7 @@ export class LocalJsonDatabase implements DatabaseAdapter {
       const dateKey = toWIBDateKey(now);
       const compactDate = dateKey.replace(/-/g, "").slice(2); // YYMMDD
       const todayCount = data.orders.filter(
-        (o) => toWIBDateKey(o.createdAt) === dateKey
+        (o) => (o.storeId || 1) === storeId && toWIBDateKey(o.createdAt) === dateKey
       ).length;
       const orderNumber = `ORD-${compactDate}-${String(todayCount + 1).padStart(3, "0")}`;
 
@@ -910,6 +1295,7 @@ export class LocalJsonDatabase implements DatabaseAdapter {
           viaBundles.size > 0 ? ` (via ${Array.from(viaBundles).join(", ")})` : "";
         data.stockLogs.push({
           id: ++data.counters.stockLogs,
+          storeId,
           menuId: stockMenu.id,
           menuName: stockMenu.name,
           changeAmount: -needed,
@@ -921,8 +1307,9 @@ export class LocalJsonDatabase implements DatabaseAdapter {
         });
       }
 
-      const order: Order = {
+      const order: StoredOrder = {
         id: orderId,
+        storeId,
         orderNumber,
         customerName: input.customerName?.trim() || "Pelanggan Umum",
         cashierId: actor.userId,
@@ -951,14 +1338,17 @@ export class LocalJsonDatabase implements DatabaseAdapter {
     });
   }
 
-  async listOrders(filters?: {
-    dateFrom?: string;
-    dateTo?: string;
-    status?: OrderStatus | "all";
-    limit?: number;
-  }): Promise<Order[]> {
+  async listOrders(
+    storeId: number,
+    filters?: {
+      dateFrom?: string;
+      dateTo?: string;
+      status?: OrderStatus | "all";
+      limit?: number;
+    }
+  ): Promise<Order[]> {
     const data = await this.readData();
-    let result = [...data.orders];
+    let result = data.orders.filter((o) => (o.storeId || 1) === storeId);
 
     if (filters?.dateFrom && filters?.dateTo) {
       const { startIso, endIso } = getWIBDateRange(filters.dateFrom, filters.dateTo);
@@ -983,18 +1373,24 @@ export class LocalJsonDatabase implements DatabaseAdapter {
     return result;
   }
 
-  async getOrderById(id: number): Promise<Order | null> {
+  async getOrderById(storeId: number, id: number): Promise<Order | null> {
     const data = await this.readData();
-    return data.orders.find((o) => o.id === id) ?? null;
+    return (
+      data.orders.find((o) => o.id === id && (o.storeId || 1) === storeId) ??
+      null
+    );
   }
 
   async cancelOrder(
+    storeId: number,
     id: number,
     reason: string,
     actor: SessionUser
   ): Promise<Order> {
     return this.withLock((data) => {
-      const order = data.orders.find((o) => o.id === id);
+      const order = data.orders.find(
+        (o) => o.id === id && (o.storeId || 1) === storeId
+      );
       if (!order) throw new AppError("Pesanan tidak ditemukan", 404);
       if (order.status === "cancelled") {
         throw new AppError("Pesanan ini sudah dibatalkan sebelumnya", 400);
@@ -1006,16 +1402,19 @@ export class LocalJsonDatabase implements DatabaseAdapter {
       order.cancelledByName = actor.name;
       order.cancelledAt = now;
 
+      const storeSettings = this.getStoreSettingsObj(data, storeId);
+      const storeMenus = data.menus.filter((m) => (m.storeId || 1) === storeId);
+
       // Return stock for stock-tracked menus (and bundle components) when stock tracking is enabled
-      if (data.settings.enableStock !== false) {
+      if (storeSettings.enableStock !== false) {
         const stockReturns = new Map<number, { menu: Menu; qty: number }>();
         for (const item of order.items) {
-          const menu = data.menus.find((m) => m.id === item.menuId);
+          const menu = storeMenus.find((m) => m.id === item.menuId);
           if (!menu) continue;
           const bundleItems = menu.bundleItems ?? [];
           if (bundleItems.length > 0) {
             for (const bi of bundleItems) {
-              const comp = data.menus.find((m) => m.id === bi.menuId);
+              const comp = storeMenus.find((m) => m.id === bi.menuId);
               if (comp && comp.trackStock) {
                 const entry = stockReturns.get(comp.id) ?? { menu: comp, qty: 0 };
                 entry.qty += bi.quantity * item.quantity;
@@ -1032,6 +1431,7 @@ export class LocalJsonDatabase implements DatabaseAdapter {
           menu.stock += qty;
           data.stockLogs.push({
             id: ++data.counters.stockLogs,
+            storeId,
             menuId: menu.id,
             menuName: menu.name,
             changeAmount: qty,
@@ -1048,13 +1448,19 @@ export class LocalJsonDatabase implements DatabaseAdapter {
     });
   }
 
-  async getSalesReport(dateFrom: string, dateTo: string): Promise<SalesReport> {
+  async getSalesReport(
+    storeId: number,
+    dateFrom: string,
+    dateTo: string
+  ): Promise<SalesReport> {
     const data = await this.readData();
+    const storeOrders = data.orders.filter((o) => (o.storeId || 1) === storeId);
+    const storeMenus = data.menus.filter((m) => (m.storeId || 1) === storeId);
     const { startIso, endIso } = getWIBDateRange(dateFrom, dateTo);
     const startMs = new Date(startIso).getTime();
     const endMs = new Date(endIso).getTime();
 
-    const rangeOrders = data.orders.filter((o) => {
+    const rangeOrders = storeOrders.filter((o) => {
       const t = new Date(o.createdAt).getTime();
       return t >= startMs && t <= endMs;
     });
@@ -1071,7 +1477,7 @@ export class LocalJsonDatabase implements DatabaseAdapter {
     let platformOrders = 0;
 
     const menuMap = new Map<number, MenuSalesSummary>();
-    for (const m of data.menus) {
+    for (const m of storeMenus) {
       if (m.isActive) {
         menuMap.set(m.id, {
           menuId: m.id,
@@ -1112,7 +1518,7 @@ export class LocalJsonDatabase implements DatabaseAdapter {
           existing.quantitySold += item.quantity;
           existing.totalRevenue += item.subtotal;
         } else {
-          const menuRef = data.menus.find((m) => m.id === item.menuId);
+          const menuRef = storeMenus.find((m) => m.id === item.menuId);
           menuMap.set(item.menuId, {
             menuId: item.menuId,
             menuName: item.menuName,
@@ -1127,7 +1533,7 @@ export class LocalJsonDatabase implements DatabaseAdapter {
     }
 
     const catOrderMap = new Map(
-      this.ensureCategories(data).map((c) => [c.slug, c.sortOrder])
+      this.ensureCategories(data, storeId).map((c) => [c.slug, c.sortOrder])
     );
     const menuSales = Array.from(menuMap.values()).sort((a, b) => {
       const catDiff =
@@ -1182,7 +1588,7 @@ export class LocalJsonDatabase implements DatabaseAdapter {
     const prevRange = getWIBDateRange(prevFrom, prevTo);
     const prevStartMs = new Date(prevRange.startIso).getTime();
     const prevEndMs = new Date(prevRange.endIso).getTime();
-    const prevCompleted = data.orders.filter((o) => {
+    const prevCompleted = storeOrders.filter((o) => {
       if (o.status !== "completed") return false;
       const t = new Date(o.createdAt).getTime();
       return t >= prevStartMs && t <= prevEndMs;
@@ -1234,31 +1640,35 @@ export class LocalJsonDatabase implements DatabaseAdapter {
     };
   }
 
-  async getSettings(): Promise<StoreSettings> {
+  async getSettings(storeId: number): Promise<StoreSettings> {
     const data = await this.readData();
+    const st = this.getStoreSettingsObj(data, storeId);
     return {
-      ...data.settings,
-      storeLogo: data.settings.storeLogo ?? "",
-      qrisImage: data.settings.qrisImage ?? "",
-      quickNotes: Array.isArray(data.settings.quickNotes)
-        ? data.settings.quickNotes
+      ...st,
+      storeLogo: st.storeLogo ?? "",
+      qrisImage: st.qrisImage ?? "",
+      quickNotes: Array.isArray(st.quickNotes)
+        ? st.quickNotes
         : [...DEFAULT_QUICK_NOTES],
-      platforms: Array.isArray(data.settings.platforms)
-        ? data.settings.platforms.map((p) => ({
+      platforms: Array.isArray(st.platforms)
+        ? st.platforms.map((p) => ({
             ...p,
             markupPct: typeof p.markupPct === "number" ? p.markupPct : 0,
             isActive: p.isActive !== false,
           }))
         : DEFAULT_PLATFORMS.map((p) => ({ ...p })),
-      blindShiftClose: Boolean(data.settings.blindShiftClose),
-      enableShift: data.settings.enableShift !== false,
-      enableStock: data.settings.enableStock !== false,
-      enableOjol: data.settings.enableOjol !== false,
-      enableKitchenTicket: Boolean(data.settings.enableKitchenTicket),
+      blindShiftClose: Boolean(st.blindShiftClose),
+      enableShift: st.enableShift !== false,
+      enableStock: st.enableStock !== false,
+      enableOjol: st.enableOjol !== false,
+      enableKitchenTicket: Boolean(st.enableKitchenTicket),
     };
   }
 
-  async updateSettings(settings: Partial<StoreSettings>): Promise<StoreSettings> {
+  async updateSettings(
+    storeId: number,
+    settings: Partial<StoreSettings>
+  ): Promise<StoreSettings> {
     return this.withLock((data) => {
       if (
         settings.storeLogo !== undefined &&
@@ -1266,62 +1676,72 @@ export class LocalJsonDatabase implements DatabaseAdapter {
       ) {
         throw new AppError("Ukuran file logo terlalu besar (maks. 500KB)", 400);
       }
-      data.settings = {
-        storeName: settings.storeName?.trim() || data.settings.storeName,
+      const cur = this.getStoreSettingsObj(data, storeId);
+      const next: StoreSettings = {
+        storeName: settings.storeName?.trim() || cur.storeName,
         storeAddress:
           settings.storeAddress !== undefined
             ? settings.storeAddress.trim()
-            : data.settings.storeAddress,
+            : cur.storeAddress,
         storePhone:
           settings.storePhone !== undefined
             ? settings.storePhone.trim()
-            : data.settings.storePhone,
+            : cur.storePhone,
         receiptFooter:
           settings.receiptFooter !== undefined
             ? settings.receiptFooter.trim()
-            : data.settings.receiptFooter,
+            : cur.receiptFooter,
         storeLogo:
           settings.storeLogo !== undefined
             ? settings.storeLogo
-            : data.settings.storeLogo ?? "",
+            : cur.storeLogo ?? "",
         qrisImage:
           settings.qrisImage !== undefined
             ? settings.qrisImage
-            : data.settings.qrisImage ?? "",
+            : cur.qrisImage ?? "",
         quickNotes:
           settings.quickNotes !== undefined
             ? settings.quickNotes
-            : Array.isArray(data.settings.quickNotes)
-            ? data.settings.quickNotes
+            : Array.isArray(cur.quickNotes)
+            ? cur.quickNotes
             : [...DEFAULT_QUICK_NOTES],
         platforms:
           settings.platforms !== undefined
             ? settings.platforms
-            : Array.isArray(data.settings.platforms)
-            ? data.settings.platforms
+            : Array.isArray(cur.platforms)
+            ? cur.platforms
             : DEFAULT_PLATFORMS.map((p) => ({ ...p })),
         blindShiftClose:
           settings.blindShiftClose !== undefined
             ? Boolean(settings.blindShiftClose)
-            : Boolean(data.settings.blindShiftClose),
+            : Boolean(cur.blindShiftClose),
         enableShift:
           settings.enableShift !== undefined
             ? Boolean(settings.enableShift)
-            : data.settings.enableShift !== false,
+            : cur.enableShift !== false,
         enableStock:
           settings.enableStock !== undefined
             ? Boolean(settings.enableStock)
-            : data.settings.enableStock !== false,
+            : cur.enableStock !== false,
         enableOjol:
           settings.enableOjol !== undefined
             ? Boolean(settings.enableOjol)
-            : data.settings.enableOjol !== false,
+            : cur.enableOjol !== false,
         enableKitchenTicket:
           settings.enableKitchenTicket !== undefined
             ? Boolean(settings.enableKitchenTicket)
-            : Boolean(data.settings.enableKitchenTicket),
+            : Boolean(cur.enableKitchenTicket),
       };
-      return { ...data.settings };
+      data.settingsByStore = data.settingsByStore ?? {};
+      data.settingsByStore[storeId] = next;
+      if (storeId === 1) {
+        data.settings = next;
+      }
+      if (settings.storeName?.trim()) {
+        const store = (data.stores ?? []).find((s) => s.id === storeId);
+        if (store) store.name = next.storeName;
+      }
+      return { ...next };
     });
   }
 
@@ -1342,34 +1762,41 @@ export class LocalJsonDatabase implements DatabaseAdapter {
     };
   }
 
-  async getActiveShift(): Promise<Shift | null> {
+  async getActiveShift(storeId: number): Promise<Shift | null> {
     const data = await this.readData();
     const open = [...(data.shifts ?? [])]
       .reverse()
-      .find((s) => s.status === "open");
+      .find((s) => (s.storeId || 1) === storeId && s.status === "open");
     return open ? this.hydrateShift(data, open) : null;
   }
 
-  async getLastClosedShift(): Promise<Shift | null> {
+  async getLastClosedShift(storeId: number): Promise<Shift | null> {
     const data = await this.readData();
     const closed = [...(data.shifts ?? [])]
       .reverse()
-      .find((s) => s.status === "closed");
+      .find((s) => (s.storeId || 1) === storeId && s.status === "closed");
     return closed ? this.hydrateShift(data, closed) : null;
   }
 
-  async listShifts(limit = 50): Promise<Shift[]> {
+  async listShifts(storeId: number, limit = 50): Promise<Shift[]> {
     const data = await this.readData();
-    return [...(data.shifts ?? [])]
+    return (data.shifts ?? [])
+      .filter((s) => (s.storeId || 1) === storeId)
       .sort((a, b) => b.id - a.id)
       .slice(0, limit)
       .map((s) => this.hydrateShift(data, s));
   }
 
-  async openShift(input: OpenShiftInput, actor: SessionUser): Promise<Shift> {
+  async openShift(
+    storeId: number,
+    input: OpenShiftInput,
+    actor: SessionUser
+  ): Promise<Shift> {
     return this.withLock((data) => {
       data.shifts = data.shifts ?? [];
-      const existing = data.shifts.find((s) => s.status === "open");
+      const existing = data.shifts.find(
+        (s) => (s.storeId || 1) === storeId && s.status === "open"
+      );
       if (existing) {
         throw new AppError(
           `Shift masih terbuka oleh ${existing.cashierName}. Tutup shift tersebut terlebih dahulu.`,
@@ -1380,6 +1807,7 @@ export class LocalJsonDatabase implements DatabaseAdapter {
       data.counters.shifts = nextId;
       const shift: StoredShift = {
         id: nextId,
+        storeId,
         cashierId: actor.userId,
         cashierName: actor.name,
         openedAt: new Date().toISOString(),
@@ -1402,12 +1830,15 @@ export class LocalJsonDatabase implements DatabaseAdapter {
   }
 
   async addCashMovement(
+    storeId: number,
     shiftId: number,
     input: CreateCashMovementInput,
     actor: SessionUser
   ): Promise<ShiftCashMovement> {
     return this.withLock((data) => {
-      const shift = (data.shifts ?? []).find((s) => s.id === shiftId);
+      const shift = (data.shifts ?? []).find(
+        (s) => s.id === shiftId && (s.storeId || 1) === storeId
+      );
       if (!shift) throw new AppError("Shift tidak ditemukan", 404);
       if (shift.status !== "open") {
         throw new AppError("Shift sudah ditutup dan dikunci", 400);
@@ -1432,17 +1863,20 @@ export class LocalJsonDatabase implements DatabaseAdapter {
   }
 
   async closeShift(
+    storeId: number,
     shiftId: number,
     input: CloseShiftInput,
     actor: SessionUser
   ): Promise<Shift> {
     return this.withLock((data) => {
-      const shift = (data.shifts ?? []).find((s) => s.id === shiftId);
+      const shift = (data.shifts ?? []).find(
+        (s) => s.id === shiftId && (s.storeId || 1) === storeId
+      );
       if (!shift) throw new AppError("Shift tidak ditemukan", 404);
       if (shift.status !== "open") {
         throw new AppError("Shift ini sudah ditutup sebelumnya", 400);
       }
-      if (input.forceClose && actor.role !== "admin") {
+      if (input.forceClose && actor.role !== "admin" && actor.role !== "superadmin") {
         throw new AppError("Hanya Admin yang dapat menutup paksa shift", 403);
       }
 
@@ -1484,15 +1918,18 @@ export class LocalJsonDatabase implements DatabaseAdapter {
   }
 
   async addShiftAdjustment(
+    storeId: number,
     shiftId: number,
     input: CreateShiftAdjustmentInput,
     actor: SessionUser
   ): Promise<ShiftAdjustment> {
     return this.withLock((data) => {
-      if (actor.role !== "admin") {
+      if (actor.role !== "admin" && actor.role !== "superadmin") {
         throw new AppError("Hanya Admin yang dapat membuat koreksi shift", 403);
       }
-      const shift = (data.shifts ?? []).find((s) => s.id === shiftId);
+      const shift = (data.shifts ?? []).find(
+        (s) => s.id === shiftId && (s.storeId || 1) === storeId
+      );
       if (!shift) throw new AppError("Shift tidak ditemukan", 404);
       if (shift.status !== "closed") {
         throw new AppError(
@@ -1518,38 +1955,66 @@ export class LocalJsonDatabase implements DatabaseAdapter {
   }
 
   async resetDemoData(): Promise<void> {
+    // Only resets Store #1 (demo store)
     return this.withLock((data) => {
       const now = new Date().toISOString();
-      data.orders = [];
-      data.stockLogs = [];
-      data.shifts = [];
-      data.cashMovements = [];
-      data.shiftAdjustments = [];
-      data.categories = DEFAULT_CATEGORIES.map((c) => ({ ...c }));
-      data.menus = DEFAULT_MENUS.map((m, idx) => ({
-        id: idx + 1,
-        name: m.name,
-        category: m.category,
-        price: m.price,
-        trackStock: m.trackStock,
-        stock: m.stock,
-        isActive: true,
-        sortOrder: m.sortOrder,
-        imageUrl: "",
-        createdAt: now,
-      }));
-      data.settings = {
-        ...data.settings,
+      const store1ShiftIds = new Set(
+        (data.shifts ?? []).filter((s) => (s.storeId || 1) === 1).map((s) => s.id)
+      );
+      data.orders = data.orders.filter((o) => (o.storeId || 1) !== 1);
+      data.stockLogs = data.stockLogs.filter((l) => (l.storeId || 1) !== 1);
+      data.shifts = (data.shifts ?? []).filter((s) => (s.storeId || 1) !== 1);
+      data.cashMovements = (data.cashMovements ?? []).filter(
+        (m) => !store1ShiftIds.has(m.shiftId)
+      );
+      data.shiftAdjustments = (data.shiftAdjustments ?? []).filter(
+        (a) => !store1ShiftIds.has(a.shiftId)
+      );
+      data.categoriesByStore = data.categoriesByStore ?? {};
+      data.categoriesByStore[1] = DEFAULT_CATEGORIES.map((c) => ({ ...c }));
+      data.menus = data.menus.filter((m) => (m.storeId || 1) !== 1);
+      for (const m of DEFAULT_MENUS) {
+        data.menus.push({
+          id: ++data.counters.menus,
+          storeId: 1,
+          name: m.name,
+          category: m.category,
+          price: m.price,
+          trackStock: m.trackStock,
+          stock: m.stock,
+          isActive: true,
+          isArchived: false,
+          platformPrices: {},
+          bundleItems: [],
+          sortOrder: m.sortOrder,
+          imageUrl: "",
+          createdAt: now,
+        });
+      }
+      const st1 = this.getStoreSettingsObj(data, 1);
+      const resetSettings: StoreSettings = {
+        ...st1,
         quickNotes: [...DEFAULT_QUICK_NOTES],
         platforms: DEFAULT_PLATFORMS.map((p) => ({ ...p })),
         enableShift: true,
         enableStock: true,
         enableOjol: true,
+        enableKitchenTicket: false,
       };
-      data.users = [
+      data.settingsByStore = data.settingsByStore ?? {};
+      data.settingsByStore[1] = resetSettings;
+      data.settings = resetSettings;
+
+      // Preserve superadmin and all other stores' users
+      data.users = data.users.filter(
+        (u) => (u.storeId || 1) !== 1 || u.role === "superadmin"
+      );
+      data.users.push(
         {
-          id: 1,
+          id: ++data.counters.users,
+          storeId: 1,
           username: "admin",
+          email: "",
           name: "Admin Utama",
           role: "admin",
           isActive: true,
@@ -1557,22 +2022,17 @@ export class LocalJsonDatabase implements DatabaseAdapter {
           createdAt: now,
         },
         {
-          id: 2,
+          id: ++data.counters.users,
+          storeId: 1,
           username: "kasir",
+          email: "",
           name: "Kasir 1",
           role: "kasir",
           isActive: true,
           passwordHash: hashPassword("kasir123"),
           createdAt: now,
-        },
-      ];
-      data.counters = {
-        users: 2,
-        menus: DEFAULT_MENUS.length,
-        orders: 0,
-        orderItems: 0,
-        stockLogs: 0,
-      };
+        }
+      );
       this.rateLimits.clear();
     });
   }

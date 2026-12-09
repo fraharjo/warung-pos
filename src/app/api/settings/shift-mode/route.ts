@@ -7,10 +7,10 @@ import { parseJsonBody } from "@/lib/validation";
 export async function PATCH(request: Request) {
   try {
     verifySameOrigin(request);
-    await requireAdmin();
+    const admin = await requireAdmin();
     const body = await parseJsonBody(request);
     const blindShiftClose = Boolean(body.blindShiftClose);
-    const settings = await getDb().updateSettings({ blindShiftClose });
+    const settings = await getDb().updateSettings(admin.storeId, { blindShiftClose });
     return NextResponse.json({
       blindShiftClose: settings.blindShiftClose,
       settings,

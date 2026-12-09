@@ -12,7 +12,7 @@ export async function PATCH(
 ) {
   try {
     verifySameOrigin(request);
-    await requireAdmin();
+    const admin = await requireAdmin();
     const { id } = await context.params;
     const menuId = Number(id);
     if (!Number.isInteger(menuId) || menuId <= 0) {
@@ -21,8 +21,11 @@ export async function PATCH(
     const body = await parseJsonBody(request);
     const input = validateUpdateMenuInput(body);
     const db = getDb();
-    if (isDemoMode() && (input.isArchived === true || input.isActive === false)) {
-      const activeMenus = await db.listMenus(false);
+    if (
+      isDemoMode(admin.storeId) &&
+      (input.isArchived === true || input.isActive === false)
+    ) {
+      const activeMenus = await db.listMenus(admin.storeId, false);
       if (
         activeMenus.length <= DEMO_LIMITS.minMenus &&
         activeMenus.some((m) => m.id === menuId)
@@ -33,7 +36,7 @@ export async function PATCH(
         );
       }
     }
-    const menu = await db.updateMenu(menuId, input);
+    const menu = await db.updateMenu(admin.storeId, menuId, input);
     return NextResponse.json({ menu });
   } catch (err) {
     return handleApiError(err);
@@ -46,15 +49,15 @@ export async function DELETE(
 ) {
   try {
     verifySameOrigin(request);
-    await requireAdmin();
+    const admin = await requireAdmin();
     const { id } = await context.params;
     const menuId = Number(id);
     if (!Number.isInteger(menuId) || menuId <= 0) {
       throw new AppError("ID menu tidak valid", 400);
     }
     const db = getDb();
-    if (isDemoMode()) {
-      const activeMenus = await db.listMenus(false);
+    if (isDemoMode(admin.storeId)) {
+      const activeMenus = await db.listMenus(admin.storeId, false);
       if (activeMenus.length <= DEMO_LIMITS.minMenus) {
         throw new AppError(
           `Mode Demo: minimal harus tersisa ${DEMO_LIMITS.minMenus} menu aktif.`,
@@ -62,7 +65,7 @@ export async function DELETE(
         );
       }
     }
-    await db.deleteMenu(menuId);
+    await db.deleteMenu(admin.storeId, menuId);
     return NextResponse.json({ ok: true });
   } catch (err) {
     return handleApiError(err);

@@ -9,12 +9,17 @@ import { parseJsonBody, validateCreateMenuInput } from "@/lib/validation";
 export async function GET(request: Request) {
   try {
     const user = await requireAuth();
+    const isAdminLike = user.role === "admin" || user.role === "superadmin";
     const { searchParams } = new URL(request.url);
     const includeInactive =
-      searchParams.get("includeInactive") === "true" && user.role === "admin";
+      searchParams.get("includeInactive") === "true" && isAdminLike;
     const includeArchived =
-      searchParams.get("includeArchived") === "true" && user.role === "admin";
-    const menus = await getDb().listMenus(includeInactive, includeArchived);
+      searchParams.get("includeArchived") === "true" && isAdminLike;
+    const menus = await getDb().listMenus(
+      user.storeId,
+      includeInactive,
+      includeArchived
+    );
     return NextResponse.json({ menus });
   } catch (err) {
     return handleApiError(err);
@@ -26,8 +31,8 @@ export async function POST(request: Request) {
     verifySameOrigin(request);
     const admin = await requireAdmin();
     const db = getDb();
-    if (isDemoMode()) {
-      const existing = await db.listMenus(true);
+    if (isDemoMode(admin.storeId)) {
+      const existing = await db.listMenus(admin.storeId, true);
       if (existing.length >= DEMO_LIMITS.maxMenus) {
         throw new AppError(
           `Mode Demo: maksimal ${DEMO_LIMITS.maxMenus} menu.`,
@@ -37,7 +42,7 @@ export async function POST(request: Request) {
     }
     const body = await parseJsonBody(request);
     const input = validateCreateMenuInput(body);
-    const menu = await db.createMenu(input, admin);
+    const menu = await db.createMenu(admin.storeId, input, admin);
     return NextResponse.json({ menu }, { status: 201 });
   } catch (err) {
     return handleApiError(err);

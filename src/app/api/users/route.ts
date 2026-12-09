@@ -8,8 +8,8 @@ import { parseJsonBody, validateCreateUserInput } from "@/lib/validation";
 
 export async function GET() {
   try {
-    await requireAdmin();
-    const users = await getDb().listUsers();
+    const admin = await requireAdmin();
+    const users = await getDb().listUsers(admin.storeId);
     return NextResponse.json({ users });
   } catch (err) {
     return handleApiError(err);
@@ -19,10 +19,10 @@ export async function GET() {
 export async function POST(request: Request) {
   try {
     verifySameOrigin(request);
-    await requireAdmin();
+    const admin = await requireAdmin();
     const db = getDb();
-    if (isDemoMode()) {
-      const existing = await db.listUsers();
+    if (isDemoMode(admin.storeId)) {
+      const existing = await db.listUsers(admin.storeId);
       if (existing.length >= DEMO_LIMITS.maxUsers) {
         throw new AppError(
           `Mode Demo: maksimal ${DEMO_LIMITS.maxUsers} akun pengguna.`,
@@ -32,7 +32,7 @@ export async function POST(request: Request) {
     }
     const body = await parseJsonBody(request);
     const input = validateCreateUserInput(body);
-    const user = await db.createUser(input);
+    const user = await db.createUser(admin.storeId, input);
     return NextResponse.json({ user }, { status: 201 });
   } catch (err) {
     return handleApiError(err);

@@ -7,10 +7,10 @@ import { parseJsonBody, validatePlatforms } from "@/lib/validation";
 export async function PATCH(request: Request) {
   try {
     verifySameOrigin(request);
-    await requireAdmin();
+    const admin = await requireAdmin();
     const body = await parseJsonBody(request);
     const platforms = validatePlatforms(body.platforms);
-    const settings = await getDb().updateSettings({ platforms });
+    const settings = await getDb().updateSettings(admin.storeId, { platforms });
     return NextResponse.json({ platforms: settings.platforms, settings });
   } catch (err) {
     return handleApiError(err);
