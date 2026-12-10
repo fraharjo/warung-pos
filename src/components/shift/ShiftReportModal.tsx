@@ -168,7 +168,11 @@ export function ShiftReportModal({
             </div>
           </div>
 
-          <div className="bg-white rounded-xl border border-slate-200 p-4 font-mono text-xs space-y-3">
+          <div
+            className={`mx-auto bg-white rounded-xl border border-dashed border-slate-300 p-4 font-mono text-xs space-y-3 transition-all ${
+              paperWidth === 58 ? "max-w-[270px]" : "max-w-[350px]"
+            }`}
+          >
             <div className="text-center border-b border-dashed border-slate-300 pb-2.5">
               <div className="font-bold text-sm text-slate-900">
                 {settings.storeName}
