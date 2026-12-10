@@ -251,7 +251,7 @@ function buildInitialData(): LocalStoreData {
 }
 
 export class LocalJsonDatabase implements DatabaseAdapter {
-  readonly adapterVersion = 23;
+  readonly adapterVersion = 24;
   private writeQueue: Promise<unknown> = Promise.resolve();
   private rateLimits = new Map<string, { count: number; resetAt: number }>();
 
@@ -325,6 +325,8 @@ export class LocalJsonDatabase implements DatabaseAdapter {
         if (m.isArchived === undefined) m.isArchived = false;
         if (!m.platformPrices) m.platformPrices = {};
         if (!Array.isArray(m.bundleItems)) m.bundleItems = [];
+        if (!Array.isArray(m.variants)) m.variants = [];
+        if (typeof m.costPrice !== "number") m.costPrice = 0;
       }
       for (const o of data.orders) {
         if (!o.storeId) o.storeId = 1;
@@ -1072,6 +1074,8 @@ export class LocalJsonDatabase implements DatabaseAdapter {
         name,
         category: input.category,
         price: Math.round(input.price),
+        costPrice: Math.max(0, Math.round(input.costPrice ?? 0)),
+        variants: input.variants ?? [],
         trackStock,
         stock: initialStock,
         isActive: true,
@@ -1142,6 +1146,15 @@ export class LocalJsonDatabase implements DatabaseAdapter {
           throw new AppError("Harga maksimal Rp 9.999.999 (7 digit)", 400);
         }
         menu.price = Math.round(input.price);
+      }
+      if (input.costPrice !== undefined) {
+        menu.costPrice = Math.max(0, Math.round(input.costPrice));
+      }
+      if (input.variants !== undefined) {
+        menu.variants = input.variants;
+        if (input.variants.length > 0) {
+          menu.price = Math.min(...input.variants.map((v) => v.price));
+        }
       }
       if (input.bundleItems !== undefined) {
         for (const bi of input.bundleItems) {
@@ -1354,12 +1367,17 @@ export class LocalJsonDatabase implements DatabaseAdapter {
       const storeSettings = this.getStoreSettingsObj(data, storeId);
       const storeMenus = data.menus.filter((m) => (m.storeId || 1) === storeId);
 
-      // Merge duplicate menuIds while preserving per-item notes
-      const merged = new Map<number, { qty: number; notes: string }>();
+      // Merge duplicate (menuId + variantName) while preserving per-item notes
+      const merged = new Map<
+        string,
+        { menuId: number; variantName: string; qty: number; notes: string }
+      >();
       for (const item of input.items) {
         const qty = Math.trunc(item.quantity);
         if (qty <= 0) throw new AppError("Jumlah item harus lebih dari 0", 400);
-        const existing = merged.get(item.menuId);
+        const variantName = item.variantName?.trim() ?? "";
+        const key = `${item.menuId}::${variantName.toLowerCase()}`;
+        const existing = merged.get(key);
         const itemNote = item.notes?.trim() ?? "";
         if (existing) {
           existing.qty += qty;
@@ -1369,7 +1387,12 @@ export class LocalJsonDatabase implements DatabaseAdapter {
               : itemNote;
           }
         } else {
-          merged.set(item.menuId, { qty, notes: itemNote });
+          merged.set(key, {
+            menuId: item.menuId,
+            variantName,
+            qty,
+            notes: itemNote,
+          });
         }
       }
 
@@ -1426,8 +1449,10 @@ export class LocalJsonDatabase implements DatabaseAdapter {
 
       const resolvedItems: Array<{
         menu: Menu;
+        displayName: string;
         qty: number;
         unitPrice: number;
+        unitCostPrice: number;
         notes: string;
       }> = [];
       let totalAmount = 0;
@@ -1435,15 +1460,42 @@ export class LocalJsonDatabase implements DatabaseAdapter {
       // Accumulate stock deductions (including bundle component expansion)
       const stockNeeds = new Map<number, { menu: Menu; qty: number; viaBundles: Set<string> }>();
 
-      for (const [menuId, { qty, notes: itemNotes }] of merged.entries()) {
+      for (const { menuId, variantName, qty, notes: itemNotes } of merged.values()) {
         const menu = storeMenus.find(
           (m) => m.id === menuId && m.isActive && !m.isArchived
         );
         if (!menu) {
           throw new AppError("Salah satu menu tidak ditemukan atau nonaktif", 400);
         }
-        const unitPrice = getMenuChannelPrice(menu, channel, markupPct);
-        resolvedItems.push({ menu, qty, unitPrice, notes: itemNotes });
+        const variants = menu.variants ?? [];
+        let displayName = menu.name;
+        let unitPrice: number;
+        let unitCostPrice: number;
+        if (variants.length > 0) {
+          const matchedVariant = variants.find(
+            (v) => v.name.toLowerCase() === variantName.toLowerCase()
+          );
+          if (!matchedVariant) {
+            throw new AppError(`Pilih varian untuk ${menu.name}`, 400);
+          }
+          displayName = `${menu.name} (${matchedVariant.name})`;
+          unitPrice = getMenuChannelPrice(menu, channel, markupPct, matchedVariant.price);
+          unitCostPrice =
+            typeof matchedVariant.costPrice === "number" && matchedVariant.costPrice > 0
+              ? matchedVariant.costPrice
+              : menu.costPrice ?? 0;
+        } else {
+          unitPrice = getMenuChannelPrice(menu, channel, markupPct);
+          unitCostPrice = menu.costPrice ?? 0;
+        }
+        resolvedItems.push({
+          menu,
+          displayName,
+          qty,
+          unitPrice,
+          unitCostPrice,
+          notes: itemNotes,
+        });
         totalAmount += unitPrice * qty;
 
         if (stockEnabled) {
@@ -1503,13 +1555,14 @@ export class LocalJsonDatabase implements DatabaseAdapter {
 
       const orderId = ++data.counters.orders;
       const orderItems: OrderItem[] = resolvedItems.map(
-        ({ menu, qty, unitPrice, notes: itemNotes }) => ({
+        ({ menu, displayName, qty, unitPrice, unitCostPrice, notes: itemNotes }) => ({
           id: ++data.counters.orderItems,
           orderId,
           menuId: menu.id,
-          menuName: menu.name,
+          menuName: displayName,
           category: menu.category,
           price: unitPrice,
+          costPrice: unitCostPrice,
           quantity: qty,
           subtotal: unitPrice * qty,
           notes: itemNotes || undefined,
@@ -1704,6 +1757,7 @@ export class LocalJsonDatabase implements DatabaseAdapter {
     let platformRevenue = 0;
     let platformOrders = 0;
 
+    let totalCost = 0;
     const menuMap = new Map<number, MenuSalesSummary>();
     for (const m of storeMenus) {
       if (m.isActive) {
@@ -1715,6 +1769,8 @@ export class LocalJsonDatabase implements DatabaseAdapter {
           currentStock: m.stock,
           quantitySold: 0,
           totalRevenue: 0,
+          totalCost: 0,
+          grossProfit: 0,
         });
       }
     }
@@ -1741,20 +1797,26 @@ export class LocalJsonDatabase implements DatabaseAdapter {
       dailyMap.set(dayKey, dayEntry);
 
       for (const item of order.items) {
+        const itemCost = Math.max(0, item.costPrice ?? 0) * item.quantity;
+        totalCost += itemCost;
         const existing = menuMap.get(item.menuId);
         if (existing) {
           existing.quantitySold += item.quantity;
           existing.totalRevenue += item.subtotal;
+          existing.totalCost += itemCost;
+          existing.grossProfit = existing.totalRevenue - existing.totalCost;
         } else {
           const menuRef = storeMenus.find((m) => m.id === item.menuId);
           menuMap.set(item.menuId, {
             menuId: item.menuId,
-            menuName: item.menuName,
+            menuName: menuRef?.name ?? item.menuName,
             category: item.category,
             trackStock: menuRef?.trackStock ?? false,
             currentStock: menuRef?.stock ?? 0,
             quantitySold: item.quantity,
             totalRevenue: item.subtotal,
+            totalCost: itemCost,
+            grossProfit: item.subtotal - itemCost,
           });
         }
       }
@@ -1781,6 +1843,11 @@ export class LocalJsonDatabase implements DatabaseAdapter {
       0
     );
     const netRevenue = totalRevenue - totalCommission;
+    const grossProfit = netRevenue - totalCost;
+    const grossMarginPct =
+      netRevenue > 0
+        ? Math.round((grossProfit / netRevenue) * 1000) / 10
+        : null;
     const averageOrderValue =
       completed.length > 0 ? Math.round(totalRevenue / completed.length) : 0;
 
@@ -1862,6 +1929,9 @@ export class LocalJsonDatabase implements DatabaseAdapter {
       platformOrders,
       totalCommission,
       netRevenue,
+      totalCost,
+      grossProfit,
+      grossMarginPct,
       channelBreakdown,
       menuSales,
       dailyBreakdown,

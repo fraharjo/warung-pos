@@ -25,6 +25,7 @@ import type {
   Menu,
   MenuBundleItem,
   MenuCategory,
+  MenuVariant,
   PlatformConfig,
 } from "@/lib/types";
 import { ConfirmModal } from "../ConfirmModal";
@@ -52,8 +53,16 @@ function sanitizeDigits(value: string, maxDigits = MAX_PRICE_DIGITS): string {
 interface MenuFormErrors {
   name?: string;
   price?: string;
+  costPrice?: string;
+  variants?: string;
   stock?: string;
   bundle?: string;
+}
+
+interface VariantDraft {
+  name: string;
+  price: string;
+  costPrice: string;
 }
 
 interface MenusSectionProps {
@@ -95,6 +104,9 @@ export function MenusSection({
     categories[0]?.slug || "makanan"
   );
   const [formPrice, setFormPrice] = useState("");
+  const [formCostPrice, setFormCostPrice] = useState("");
+  const [formHasVariants, setFormHasVariants] = useState(false);
+  const [formVariants, setFormVariants] = useState<VariantDraft[]>([]);
   const [formTrackStock, setFormTrackStock] = useState(false);
   const [formStock, setFormStock] = useState("0");
   const [formImageUrl, setFormImageUrl] = useState("");
@@ -328,6 +340,9 @@ export function MenusSection({
     setFormName("");
     setFormCategory(categories[0]?.slug || "makanan");
     setFormPrice("");
+    setFormCostPrice("");
+    setFormHasVariants(false);
+    setFormVariants([]);
     setFormTrackStock(false);
     setFormStock("0");
     setFormImageUrl("");
@@ -344,6 +359,16 @@ export function MenusSection({
     setFormName(menu.name);
     setFormCategory(menu.category);
     setFormPrice(String(menu.price));
+    setFormCostPrice(menu.costPrice && menu.costPrice > 0 ? String(menu.costPrice) : "");
+    const existingVariants = menu.variants ?? [];
+    setFormHasVariants(existingVariants.length > 0);
+    setFormVariants(
+      existingVariants.map((v) => ({
+        name: v.name,
+        price: String(v.price),
+        costPrice: v.costPrice && v.costPrice > 0 ? String(v.costPrice) : "",
+      }))
+    );
     setFormTrackStock(menu.trackStock);
     setFormStock(String(menu.stock));
     setFormImageUrl(menu.imageUrl ?? "");
@@ -514,13 +539,65 @@ export function MenusSection({
 
     const trimmedPrice = formPrice.trim();
     const parsedPrice = Number(trimmedPrice);
-    if (!trimmedPrice) {
-      errors.price = "Harga menu wajib diisi.";
-    } else if (Number.isNaN(parsedPrice) || parsedPrice < 0) {
-      errors.price = "Harga tidak boleh kurang dari Rp 0.";
-    } else if (parsedPrice > MAX_MENU_PRICE) {
-      errors.price = "Harga maksimal Rp 9.999.999 (7 digit).";
+    if (!formHasVariants) {
+      if (!trimmedPrice) {
+        errors.price = "Harga menu wajib diisi.";
+      } else if (Number.isNaN(parsedPrice) || parsedPrice < 0) {
+        errors.price = "Harga tidak boleh kurang dari Rp 0.";
+      } else if (parsedPrice > MAX_MENU_PRICE) {
+        errors.price = "Harga maksimal Rp 9.999.999 (7 digit).";
+      }
     }
+
+    const parsedCostPrice = formCostPrice.trim() ? Number(formCostPrice.trim()) : 0;
+    if (
+      Number.isNaN(parsedCostPrice) ||
+      parsedCostPrice < 0 ||
+      parsedCostPrice > MAX_MENU_PRICE
+    ) {
+      errors.costPrice = "Harga modal (HPP) harus antara Rp 0 – Rp 9.999.999.";
+    }
+
+    const variantsPayload: MenuVariant[] = [];
+    if (formHasVariants) {
+      if (formVariants.length === 0) {
+        errors.variants = "Tambahkan minimal 1 varian (misal Regular / Large).";
+      } else {
+        const seenNames = new Set<string>();
+        for (const v of formVariants) {
+          const vName = v.name.trim();
+          const vPrice = Number(v.price.trim());
+          const vCost = v.costPrice.trim() ? Number(v.costPrice.trim()) : 0;
+          if (!vName || vName.length > 40) {
+            errors.variants = "Setiap varian wajib punya nama (maks 40 karakter).";
+            break;
+          }
+          if (seenNames.has(vName.toLowerCase())) {
+            errors.variants = `Nama varian "${vName}" tidak boleh duplikat.`;
+            break;
+          }
+          seenNames.add(vName.toLowerCase());
+          if (!v.price.trim() || Number.isNaN(vPrice) || vPrice < 0 || vPrice > MAX_MENU_PRICE) {
+            errors.variants = `Harga varian "${vName}" tidak valid.`;
+            break;
+          }
+          if (Number.isNaN(vCost) || vCost < 0 || vCost > MAX_MENU_PRICE) {
+            errors.variants = `HPP varian "${vName}" tidak valid.`;
+            break;
+          }
+          variantsPayload.push({
+            name: vName,
+            price: Math.round(vPrice),
+            costPrice: Math.round(vCost),
+          });
+        }
+      }
+    }
+
+    const effectivePrice =
+      formHasVariants && variantsPayload.length > 0
+        ? Math.min(...variantsPayload.map((v) => v.price))
+        : Math.round(parsedPrice);
 
     if (!editingMenu && !formIsBundle && formTrackStock) {
       const parsedStock = Number(formStock.trim());
@@ -562,7 +639,9 @@ export function MenusSection({
         ? {
             name: trimmedName,
             category: formCategory,
-            price: parsedPrice,
+            price: effectivePrice,
+            costPrice: Math.round(parsedCostPrice),
+            variants: variantsPayload,
             trackStock: formIsBundle ? false : formTrackStock,
             imageUrl: formImageUrl,
             platformPrices: platformPricesPayload,
@@ -571,7 +650,9 @@ export function MenusSection({
         : {
             name: trimmedName,
             category: formCategory,
-            price: parsedPrice,
+            price: effectivePrice,
+            costPrice: Math.round(parsedCostPrice),
+            variants: variantsPayload,
             trackStock: formIsBundle ? false : formTrackStock,
             stock: !formIsBundle && formTrackStock ? Number(formStock) : 0,
             imageUrl: formImageUrl,
@@ -992,6 +1073,11 @@ export function MenusSection({
                                 Paket
                               </span>
                             )}
+                            {(menu.variants ?? []).length > 0 && (
+                              <span className="inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-md bg-violet-50 text-violet-800 whitespace-nowrap">
+                                {(menu.variants ?? []).length} varian
+                              </span>
+                            )}
                             {enableOjol && overrideCount > 0 && (
                               <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-md bg-amber-50 text-amber-900 whitespace-nowrap">
                                 <Bike className="w-3 h-3" aria-hidden="true" />
@@ -1011,8 +1097,16 @@ export function MenusSection({
                           )}
                         </div>
                       </div>
-                      <div className="font-mono font-bold text-base text-slate-900 tabular-nums shrink-0">
-                        {formatRupiah(menu.price)}
+                      <div className="text-right shrink-0">
+                        <div className="font-mono font-bold text-base text-slate-900 tabular-nums">
+                          {(menu.variants ?? []).length > 0 ? "Mulai " : ""}
+                          {formatRupiah(menu.price)}
+                        </div>
+                        {(menu.costPrice ?? 0) > 0 && (
+                          <div className="text-[11px] font-mono text-slate-500 tabular-nums">
+                            HPP {formatRupiah(menu.costPrice ?? 0)}
+                          </div>
+                        )}
                       </div>
                     </div>
 
@@ -1261,10 +1355,20 @@ export function MenusSection({
                                     Paket
                                   </span>
                                 )}
+                                {(menu.variants ?? []).length > 0 && (
+                                  <span className="inline-flex items-center text-[11px] font-bold px-1.5 py-0.5 rounded bg-violet-50 text-violet-800 whitespace-nowrap">
+                                    {(menu.variants ?? []).length} varian
+                                  </span>
+                                )}
                               </div>
                               {isBundle && (
                                 <p className="text-[11px] text-slate-600 mt-0.5 truncate">
                                   {formatBundleSummary(menu.bundleItems)}
+                                </p>
+                              )}
+                              {(menu.variants ?? []).length > 0 && (
+                                <p className="text-[11px] text-slate-500 mt-0.5 truncate">
+                                  {(menu.variants ?? []).map((v) => v.name).join(" · ")}
                                 </p>
                               )}
                             </div>
@@ -1279,8 +1383,18 @@ export function MenusSection({
 
                         <td className="px-5 py-3.5 text-right font-mono tabular-nums">
                           <div className="font-bold text-slate-900">
+                            {(menu.variants ?? []).length > 0 ? (
+                              <span className="text-[11px] font-sans font-normal text-slate-500 mr-1">
+                                Mulai
+                              </span>
+                            ) : null}
                             {formatRupiah(menu.price)}
                           </div>
+                          {(menu.costPrice ?? 0) > 0 && (
+                            <div className="text-[11px] text-slate-500 mt-0.5">
+                              HPP {formatRupiah(menu.costPrice ?? 0)}
+                            </div>
+                          )}
                           {enableOjol && overrideCount > 0 && (
                             <div className="text-[11px] font-sans font-semibold text-amber-800 mt-0.5">
                               {overrideCount} harga ojol khusus
@@ -1501,14 +1615,26 @@ export function MenusSection({
                     htmlFor="menu-form-price"
                     className="block text-xs font-semibold text-slate-700 mb-1"
                   >
-                    Harga Warung (Rp)
+                    {formHasVariants
+                      ? "Harga Dasar (Otomatis Terendah)"
+                      : "Harga Warung (Rp)"}
                   </label>
                   <input
                     id="menu-form-price"
                     type="text"
                     inputMode="numeric"
+                    disabled={formHasVariants}
                     aria-invalid={Boolean(formErrors.price)}
-                    value={formPrice}
+                    value={
+                      formHasVariants
+                        ? (() => {
+                            const nums = formVariants
+                              .map((v) => Number(v.price))
+                              .filter((n) => Number.isFinite(n) && n > 0);
+                            return nums.length > 0 ? String(Math.min(...nums)) : "0";
+                          })()
+                        : formPrice
+                    }
                     onChange={(e) => {
                       setFormPrice(sanitizeDigits(e.target.value));
                       if (formErrors.price) {
@@ -1516,7 +1642,7 @@ export function MenusSection({
                       }
                     }}
                     placeholder="15000"
-                    className={`w-full min-h-[40px] rounded-lg border px-3 py-2 text-sm font-mono font-bold text-slate-900 placeholder:text-slate-500 tabular-nums ${
+                    className={`w-full min-h-[40px] rounded-lg border px-3 py-2 text-sm font-mono font-bold text-slate-900 placeholder:text-slate-500 tabular-nums disabled:bg-slate-100 disabled:text-slate-500 ${
                       formErrors.price ? "border-red-600" : "border-slate-300"
                     }`}
                   />
@@ -1526,6 +1652,211 @@ export function MenusSection({
                     </p>
                   )}
                 </div>
+              </div>
+
+              {/* HPP / Harga Modal (Admin-only, opsional) */}
+              {!formHasVariants && (
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label
+                      htmlFor="menu-form-cost-price"
+                      className="block text-xs font-semibold text-slate-700"
+                    >
+                      Harga Modal / HPP (Rp){" "}
+                      <span className="font-normal text-slate-500">· opsional</span>
+                    </label>
+                    {(() => {
+                      const p = Number(formPrice);
+                      const c = Number(formCostPrice);
+                      if (p > 0 && c > 0) {
+                        const profit = p - c;
+                        const pct = Math.round((profit / p) * 100);
+                        return (
+                          <span
+                            className={`text-[11px] font-mono font-semibold tabular-nums ${
+                              profit >= 0 ? "text-emerald-700" : "text-red-700"
+                            }`}
+                          >
+                            Laba {formatRupiah(profit)} ({pct}%)
+                          </span>
+                        );
+                      }
+                      return null;
+                    })()}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      id="menu-form-cost-price"
+                      type="text"
+                      inputMode="numeric"
+                      aria-invalid={Boolean(formErrors.costPrice)}
+                      value={formCostPrice}
+                      onChange={(e) => {
+                        setFormCostPrice(sanitizeDigits(e.target.value));
+                        if (formErrors.costPrice) {
+                          setFormErrors((prev) => ({ ...prev, costPrice: undefined }));
+                        }
+                      }}
+                      placeholder="0 (hanya terlihat oleh Admin)"
+                      className={`flex-1 min-h-[40px] rounded-lg border px-3 py-2 text-sm font-mono font-semibold text-slate-900 placeholder:text-slate-400 tabular-nums ${
+                        formErrors.costPrice ? "border-red-600" : "border-slate-300"
+                      }`}
+                    />
+                    {formIsBundle && formBundleItems.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const sum = formBundleItems.reduce((acc, bi) => {
+                            const comp = menus.find((m) => m.id === bi.menuId);
+                            return acc + (comp?.costPrice ?? 0) * bi.quantity;
+                          }, 0);
+                          setFormCostPrice(sum > 0 ? String(sum) : "");
+                        }}
+                        className="min-h-[40px] px-3 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-xs font-semibold text-indigo-800 whitespace-nowrap cursor-pointer"
+                      >
+                        Hitung dari Paket
+                      </button>
+                    )}
+                  </div>
+                  {formErrors.costPrice && (
+                    <p role="alert" className="text-xs font-medium text-red-700 mt-1">
+                      {formErrors.costPrice}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {/* Varian Menu (Ukuran / Suhu / Rasa) */}
+              <div className="rounded-xl border border-slate-200 p-4 space-y-3 bg-slate-50/60">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                      <Tag className="w-3.5 h-3.5 text-violet-700" aria-hidden="true" />
+                      <span>Varian Menu (Ukuran / Suhu / Rasa)</span>
+                    </div>
+                    <p className="text-[11px] text-slate-600 mt-0.5">
+                      Aktifkan jika menu punya pilihan harga seperti Regular / Large atau Es / Panas.
+                    </p>
+                  </div>
+                  <input
+                    id="menu-form-has-variants"
+                    type="checkbox"
+                    checked={formHasVariants}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setFormHasVariants(checked);
+                      if (checked && formVariants.length === 0) {
+                        setFormVariants([
+                          {
+                            name: "Regular",
+                            price: formPrice || "",
+                            costPrice: formCostPrice || "",
+                          },
+                          { name: "Large", price: "", costPrice: "" },
+                        ]);
+                      }
+                      if (formErrors.variants) {
+                        setFormErrors((prev) => ({ ...prev, variants: undefined }));
+                      }
+                    }}
+                    className="w-4 h-4 accent-violet-700 mt-0.5 cursor-pointer"
+                  />
+                </div>
+
+                {formHasVariants && (
+                  <div className="space-y-2 pt-2 border-t border-slate-200">
+                    <div className="grid grid-cols-[1fr_105px_100px_32px] gap-2 text-[11px] font-semibold text-slate-600 px-0.5">
+                      <span>Nama Varian</span>
+                      <span>Harga (Rp)</span>
+                      <span>HPP (Opsional)</span>
+                      <span />
+                    </div>
+                    {formVariants.map((v, idx) => (
+                      <div
+                        key={idx}
+                        className="grid grid-cols-[1fr_105px_100px_32px] gap-2 items-center"
+                      >
+                        <input
+                          type="text"
+                          value={v.name}
+                          maxLength={40}
+                          placeholder="cth: Regular"
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setFormVariants((prev) =>
+                              prev.map((row, i) =>
+                                i === idx ? { ...row, name: val } : row
+                              )
+                            );
+                          }}
+                          className="min-h-[36px] rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-900"
+                        />
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          value={v.price}
+                          placeholder="15000"
+                          onChange={(e) => {
+                            const val = sanitizeDigits(e.target.value);
+                            setFormVariants((prev) =>
+                              prev.map((row, i) =>
+                                i === idx ? { ...row, price: val } : row
+                              )
+                            );
+                          }}
+                          className="min-h-[36px] rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono font-bold text-slate-900 tabular-nums"
+                        />
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          value={v.costPrice}
+                          placeholder="0"
+                          onChange={(e) => {
+                            const val = sanitizeDigits(e.target.value);
+                            setFormVariants((prev) =>
+                              prev.map((row, i) =>
+                                i === idx ? { ...row, costPrice: val } : row
+                              )
+                            );
+                          }}
+                          className="min-h-[36px] rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono text-slate-800 tabular-nums"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setFormVariants((prev) =>
+                              prev.filter((_, i) => i !== idx)
+                            )
+                          }
+                          aria-label={`Hapus varian ${v.name || idx + 1}`}
+                          className="w-8 h-8 rounded-lg border border-slate-200 bg-white hover:bg-red-50 hover:text-red-700 text-slate-500 flex items-center justify-center cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+                    ))}
+                    {formVariants.length < 10 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setFormVariants((prev) => [
+                            ...prev,
+                            { name: "", price: "", costPrice: "" },
+                          ])
+                        }
+                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-violet-700 hover:text-violet-900 pt-1 cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Tambah Varian</span>
+                      </button>
+                    )}
+                    {formErrors.variants && (
+                      <p role="alert" className="text-xs font-medium text-red-700">
+                        {formErrors.variants}
+                      </p>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* Menu Photo */}

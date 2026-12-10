@@ -24,6 +24,7 @@ import type {
   MenuBundleItem,
   MenuCategory,
   MenuSalesSummary,
+  MenuVariant,
   OpenShiftInput,
   Order,
   OrderItem,
@@ -155,12 +156,42 @@ function parseBundleItems(raw: unknown): MenuBundleItem[] {
   }
 }
 
+function parseMenuVariants(raw: unknown): MenuVariant[] {
+  if (!raw || typeof raw !== "string") return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (x): x is { name: unknown; price: unknown; costPrice?: unknown } =>
+          typeof x === "object" &&
+          x !== null &&
+          typeof x.name === "string" &&
+          x.name.trim().length > 0 &&
+          Number.isFinite(Number(x.price)) &&
+          Number(x.price) >= 0
+      )
+      .map((x) => ({
+        name: String(x.name).trim(),
+        price: Math.round(Number(x.price)),
+        costPrice:
+          x.costPrice !== undefined && Number.isFinite(Number(x.costPrice))
+            ? Math.max(0, Math.round(Number(x.costPrice)))
+            : 0,
+      }));
+  } catch {
+    return [];
+  }
+}
+
 function mapMenuRow(row: Record<string, unknown>): Menu {
   return {
     id: Number(row.id),
     name: String(row.name),
     category: String(row.category) as MenuCategory,
     price: Number(row.price),
+    costPrice: Number(row.cost_price || 0),
+    variants: parseMenuVariants(row.variants),
     trackStock: Boolean(row.track_stock),
     stock: Number(row.stock),
     dailyOpeningStock: Number(row.daily_opening_stock || 0),
@@ -221,7 +252,7 @@ function mapStoreRow(row: Record<string, unknown>): Store {
 }
 
 export class PostgresDatabase implements DatabaseAdapter {
-  readonly adapterVersion = 23;
+  readonly adapterVersion = 24;
   private pool: Pool;
   private initPromise: Promise<void> | null = null;
 
@@ -350,6 +381,9 @@ export class PostgresDatabase implements DatabaseAdapter {
         ALTER TABLE menus ADD COLUMN IF NOT EXISTS is_archived BOOLEAN NOT NULL DEFAULT FALSE;
         ALTER TABLE menus ADD COLUMN IF NOT EXISTS platform_prices TEXT NOT NULL DEFAULT '{}';
         ALTER TABLE menus ADD COLUMN IF NOT EXISTS bundle_items TEXT NOT NULL DEFAULT '[]';
+        ALTER TABLE menus ADD COLUMN IF NOT EXISTS cost_price INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE menus ADD COLUMN IF NOT EXISTS variants TEXT NOT NULL DEFAULT '[]';
+        ALTER TABLE order_items ADD COLUMN IF NOT EXISTS cost_price INTEGER NOT NULL DEFAULT 0;
         ALTER TABLE users ADD COLUMN IF NOT EXISTS password_changed_at TIMESTAMPTZ;
         ALTER TABLE users ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE;
 
@@ -1338,13 +1372,15 @@ export class PostgresDatabase implements DatabaseAdapter {
       const sortOrder = input.sortOrder ?? Number(countRes.rows[0].count) + 1;
 
       const res = await client.query(
-        `INSERT INTO menus (store_id, name, category, price, track_stock, stock, sort_order, image_url, platform_prices, bundle_items)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *`,
+        `INSERT INTO menus (store_id, name, category, price, cost_price, variants, track_stock, stock, sort_order, image_url, platform_prices, bundle_items)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING *`,
         [
           storeId,
           name,
           input.category,
           Math.round(input.price),
+          Math.max(0, Math.round(input.costPrice ?? 0)),
+          JSON.stringify(input.variants ?? []),
           trackStock,
           initialStock,
           sortOrder,
@@ -1451,16 +1487,27 @@ export class PostgresDatabase implements DatabaseAdapter {
         input.platformPrices !== undefined
           ? input.platformPrices
           : cur.platformPrices ?? {};
+      const nextCostPrice =
+        input.costPrice !== undefined
+          ? Math.max(0, Math.round(input.costPrice))
+          : cur.costPrice ?? 0;
+      const nextVariants =
+        input.variants !== undefined ? input.variants : cur.variants ?? [];
+      const effectiveNextPrice =
+        nextVariants.length > 0
+          ? Math.min(...nextVariants.map((v) => v.price))
+          : nextPrice;
 
       const res = await client.query(
         `UPDATE menus
          SET name = $1, category = $2, price = $3, track_stock = $4, is_active = $5,
-             sort_order = $6, image_url = $7, is_archived = $8, platform_prices = $9, bundle_items = $10
-         WHERE id = $11 AND store_id = $12 RETURNING *`,
+             sort_order = $6, image_url = $7, is_archived = $8, platform_prices = $9,
+             bundle_items = $10, cost_price = $11, variants = $12
+         WHERE id = $13 AND store_id = $14 RETURNING *`,
         [
           nextName,
           input.category ?? cur.category,
-          nextPrice,
+          effectiveNextPrice,
           nextTrackStock,
           nextIsActive,
           input.sortOrder ?? cur.sortOrder,
@@ -1468,6 +1515,8 @@ export class PostgresDatabase implements DatabaseAdapter {
           nextIsArchived,
           JSON.stringify(nextPlatformPrices),
           JSON.stringify(nextBundleItems),
+          nextCostPrice,
+          JSON.stringify(nextVariants),
           id,
           storeId,
         ]
@@ -1653,11 +1702,16 @@ export class PostgresDatabase implements DatabaseAdapter {
       throw new AppError("Pesanan minimal harus memiliki 1 menu", 400);
     }
 
-    const merged = new Map<number, { qty: number; notes: string }>();
+    const merged = new Map<
+      string,
+      { menuId: number; variantName: string; qty: number; notes: string }
+    >();
     for (const item of input.items) {
       const qty = Math.trunc(item.quantity);
       if (qty <= 0) throw new AppError("Jumlah item harus lebih dari 0", 400);
-      const existing = merged.get(item.menuId);
+      const variantName = item.variantName?.trim() ?? "";
+      const key = `${item.menuId}::${variantName.toLowerCase()}`;
+      const existing = merged.get(key);
       const itemNote = item.notes?.trim() ?? "";
       if (existing) {
         existing.qty += qty;
@@ -1667,7 +1721,12 @@ export class PostgresDatabase implements DatabaseAdapter {
             : itemNote;
         }
       } else {
-        merged.set(item.menuId, { qty, notes: itemNote });
+        merged.set(key, {
+          menuId: item.menuId,
+          variantName,
+          qty,
+          notes: itemNote,
+        });
       }
     }
 
@@ -1721,11 +1780,27 @@ export class PostgresDatabase implements DatabaseAdapter {
         activeShiftId = Number(shiftRes.rows[0].id);
       }
 
-      const menuIds = Array.from(merged.keys()).sort((a, b) => a - b);
+      const uniqueMenuIds = Array.from(
+        new Set(Array.from(merged.values()).map((m) => m.menuId))
+      ).sort((a, b) => a - b);
+      const lockedMenus = new Map<number, Menu>();
+      for (const menuId of uniqueMenuIds) {
+        const res = await client.query(
+          "SELECT * FROM menus WHERE id = $1 AND store_id = $2 AND is_active = TRUE AND is_archived = FALSE FOR UPDATE",
+          [menuId, storeId]
+        );
+        if (res.rows.length === 0) {
+          throw new AppError("Salah satu menu tidak ditemukan atau nonaktif", 400);
+        }
+        lockedMenus.set(menuId, mapMenuRow(res.rows[0]));
+      }
+
       const resolvedItems: Array<{
         menu: Menu;
+        displayName: string;
         qty: number;
         unitPrice: number;
+        unitCostPrice: number;
         notes: string;
       }> = [];
       let totalAmount = 0;
@@ -1736,18 +1811,37 @@ export class PostgresDatabase implements DatabaseAdapter {
         { qty: number; viaBundles: Set<string> }
       >();
 
-      for (const menuId of menuIds) {
-        const res = await client.query(
-          "SELECT * FROM menus WHERE id = $1 AND store_id = $2 AND is_active = TRUE AND is_archived = FALSE FOR UPDATE",
-          [menuId, storeId]
-        );
-        if (res.rows.length === 0) {
-          throw new AppError("Salah satu menu tidak ditemukan atau nonaktif", 400);
+      for (const { menuId, variantName, qty, notes: itemNotes } of merged.values()) {
+        const menu = lockedMenus.get(menuId)!;
+        const variants = menu.variants ?? [];
+        let displayName = menu.name;
+        let unitPrice: number;
+        let unitCostPrice: number;
+        if (variants.length > 0) {
+          const matchedVariant = variants.find(
+            (v) => v.name.toLowerCase() === variantName.toLowerCase()
+          );
+          if (!matchedVariant) {
+            throw new AppError(`Pilih varian untuk ${menu.name}`, 400);
+          }
+          displayName = `${menu.name} (${matchedVariant.name})`;
+          unitPrice = getMenuChannelPrice(menu, channel, markupPct, matchedVariant.price);
+          unitCostPrice =
+            typeof matchedVariant.costPrice === "number" && matchedVariant.costPrice > 0
+              ? matchedVariant.costPrice
+              : menu.costPrice ?? 0;
+        } else {
+          unitPrice = getMenuChannelPrice(menu, channel, markupPct);
+          unitCostPrice = menu.costPrice ?? 0;
         }
-        const menu = mapMenuRow(res.rows[0]);
-        const { qty, notes: itemNotes } = merged.get(menuId)!;
-        const unitPrice = getMenuChannelPrice(menu, channel, markupPct);
-        resolvedItems.push({ menu, qty, unitPrice, notes: itemNotes });
+        resolvedItems.push({
+          menu,
+          displayName,
+          qty,
+          unitPrice,
+          unitCostPrice,
+          notes: itemNotes,
+        });
         totalAmount += unitPrice * qty;
 
         if (stockEnabled) {
@@ -1862,12 +1956,29 @@ export class PostgresDatabase implements DatabaseAdapter {
       const orderId = Number(orderRow.id);
       const items: OrderItem[] = [];
 
-      for (const { menu, qty, unitPrice, notes: itemNotes } of resolvedItems) {
+      for (const {
+        menu,
+        displayName,
+        qty,
+        unitPrice,
+        unitCostPrice,
+        notes: itemNotes,
+      } of resolvedItems) {
         const subtotal = unitPrice * qty;
         const itemRes = await client.query(
-          `INSERT INTO order_items (order_id, menu_id, menu_name, category, price, quantity, subtotal, notes)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
-          [orderId, menu.id, menu.name, menu.category, unitPrice, qty, subtotal, itemNotes]
+          `INSERT INTO order_items (order_id, menu_id, menu_name, category, price, cost_price, quantity, subtotal, notes)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
+          [
+            orderId,
+            menu.id,
+            displayName,
+            menu.category,
+            unitPrice,
+            unitCostPrice,
+            qty,
+            subtotal,
+            itemNotes,
+          ]
         );
         const ir = itemRes.rows[0];
         items.push({
@@ -1877,6 +1988,7 @@ export class PostgresDatabase implements DatabaseAdapter {
           menuName: String(ir.menu_name),
           category: String(ir.category) as MenuCategory,
           price: Number(ir.price),
+          costPrice: Number(ir.cost_price || 0),
           quantity: Number(ir.quantity),
           subtotal: Number(ir.subtotal),
           notes: ir.notes ? String(ir.notes) : undefined,
@@ -1960,6 +2072,7 @@ export class PostgresDatabase implements DatabaseAdapter {
         menuName: String(ir.menu_name),
         category: String(ir.category) as MenuCategory,
         price: Number(ir.price),
+        costPrice: Number(ir.cost_price || 0),
         quantity: Number(ir.quantity),
         subtotal: Number(ir.subtotal),
         notes: ir.notes ? String(ir.notes) : undefined,
@@ -2159,6 +2272,7 @@ export class PostgresDatabase implements DatabaseAdapter {
     let platformRevenue = 0;
     let platformOrders = 0;
 
+    let totalCost = 0;
     const menuMap = new Map<number, MenuSalesSummary>();
     for (const m of menus) {
       if (m.isActive) {
@@ -2170,6 +2284,8 @@ export class PostgresDatabase implements DatabaseAdapter {
           currentStock: m.stock,
           quantitySold: 0,
           totalRevenue: 0,
+          totalCost: 0,
+          grossProfit: 0,
         });
       }
     }
@@ -2196,20 +2312,26 @@ export class PostgresDatabase implements DatabaseAdapter {
       dailyMap.set(dayKey, dayEntry);
 
       for (const item of order.items) {
+        const itemCost = Math.max(0, item.costPrice ?? 0) * item.quantity;
+        totalCost += itemCost;
         const existing = menuMap.get(item.menuId);
         if (existing) {
           existing.quantitySold += item.quantity;
           existing.totalRevenue += item.subtotal;
+          existing.totalCost += itemCost;
+          existing.grossProfit = existing.totalRevenue - existing.totalCost;
         } else {
           const menuRef = menus.find((m) => m.id === item.menuId);
           menuMap.set(item.menuId, {
             menuId: item.menuId,
-            menuName: item.menuName,
+            menuName: menuRef?.name ?? item.menuName,
             category: item.category,
             trackStock: menuRef?.trackStock ?? false,
             currentStock: menuRef?.stock ?? 0,
             quantitySold: item.quantity,
             totalRevenue: item.subtotal,
+            totalCost: itemCost,
+            grossProfit: item.subtotal - itemCost,
           });
         }
       }
@@ -2234,6 +2356,11 @@ export class PostgresDatabase implements DatabaseAdapter {
       0
     );
     const netRevenue = totalRevenue - totalCommission;
+    const grossProfit = netRevenue - totalCost;
+    const grossMarginPct =
+      netRevenue > 0
+        ? Math.round((grossProfit / netRevenue) * 1000) / 10
+        : null;
     const averageOrderValue =
       completed.length > 0 ? Math.round(totalRevenue / completed.length) : 0;
 
@@ -2305,6 +2432,9 @@ export class PostgresDatabase implements DatabaseAdapter {
       platformOrders,
       totalCommission,
       netRevenue,
+      totalCost,
+      grossProfit,
+      grossMarginPct,
       channelBreakdown,
       menuSales,
       dailyBreakdown,

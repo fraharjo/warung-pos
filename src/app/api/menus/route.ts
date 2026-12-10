@@ -20,7 +20,14 @@ export async function GET(request: Request) {
       includeInactive,
       includeArchived
     );
-    return NextResponse.json({ menus });
+    const safeMenus = isAdminLike
+      ? menus
+      : menus.map((m) => ({
+          ...m,
+          costPrice: undefined,
+          variants: m.variants?.map((v) => ({ name: v.name, price: v.price })),
+        }));
+    return NextResponse.json({ menus: safeMenus });
   } catch (err) {
     return handleApiError(err);
   }

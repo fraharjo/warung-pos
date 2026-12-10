@@ -9,6 +9,7 @@ import type {
   CreateShiftAdjustmentInput,
   CreateUserInput,
   MenuBundleItem,
+  MenuVariant,
   OpenShiftInput,
   OrderStatus,
   PaymentMethod,
@@ -264,7 +265,12 @@ export function validateCreateOrderInput(
     throw new AppError("Maksimal 100 baris item per pesanan", 400);
   }
 
-  const items: Array<{ menuId: number; quantity: number; notes?: string }> = [];
+  const items: Array<{
+    menuId: number;
+    quantity: number;
+    variantName?: string;
+    notes?: string;
+  }> = [];
   for (const item of body.items) {
     if (!isRecord(item)) {
       throw new AppError("Format item pesanan tidak valid", 400);
@@ -277,9 +283,18 @@ export function validateCreateOrderInput(
     if (!Number.isInteger(quantity) || quantity <= 0 || quantity > 999) {
       throw new AppError("Jumlah item harus antara 1 sampai 999", 400);
     }
+    const variantName =
+      typeof item.variantName === "string"
+        ? item.variantName.trim().slice(0, 40)
+        : "";
     const itemNotes =
       typeof item.notes === "string" ? item.notes.trim().slice(0, 120) : "";
-    items.push({ menuId, quantity, notes: itemNotes || undefined });
+    items.push({
+      menuId,
+      quantity,
+      variantName: variantName || undefined,
+      notes: itemNotes || undefined,
+    });
   }
 
   const customerName =
@@ -417,6 +432,49 @@ function validateBundleItems(raw: unknown): MenuBundleItem[] {
   }));
 }
 
+function validateMenuVariants(raw: unknown): MenuVariant[] {
+  if (!Array.isArray(raw)) {
+    throw new AppError("Format varian menu tidak valid", 400);
+  }
+  if (raw.length > 10) {
+    throw new AppError("Maksimal 10 varian per menu", 400);
+  }
+  const seen = new Set<string>();
+  const result: MenuVariant[] = [];
+  for (const item of raw) {
+    if (!isRecord(item)) {
+      throw new AppError("Format item varian tidak valid", 400);
+    }
+    const name = typeof item.name === "string" ? item.name.trim() : "";
+    if (!name || name.length > 40) {
+      throw new AppError("Nama varian wajib diisi (maksimal 40 karakter)", 400);
+    }
+    const key = name.toLowerCase();
+    if (seen.has(key)) {
+      throw new AppError(`Nama varian "${name}" duplikat`, 400);
+    }
+    seen.add(key);
+
+    const price = Number(item.price);
+    if (!Number.isFinite(price) || price < 0 || price > 100_000_000) {
+      throw new AppError(`Harga varian "${name}" tidak valid`, 400);
+    }
+    const costPrice =
+      item.costPrice === undefined || item.costPrice === null || item.costPrice === ""
+        ? 0
+        : Number(item.costPrice);
+    if (!Number.isFinite(costPrice) || costPrice < 0 || costPrice > 100_000_000) {
+      throw new AppError(`Harga modal (HPP) varian "${name}" tidak valid`, 400);
+    }
+    result.push({
+      name,
+      price: Math.round(price),
+      costPrice: Math.round(costPrice),
+    });
+  }
+  return result;
+}
+
 export function validateCreateMenuInput(
   body: Record<string, unknown>
 ): CreateMenuInput {
@@ -428,9 +486,24 @@ export function validateCreateMenuInput(
   if (!category || category.length > 50) {
     throw new AppError("Kategori menu wajib diisi", 400);
   }
-  const price = Number(body.price);
+  const variants =
+    body.variants !== undefined
+      ? validateMenuVariants(body.variants)
+      : undefined;
+
+  let price = Number(body.price);
+  if (variants && variants.length > 0 && (!Number.isFinite(price) || price === 0)) {
+    price = Math.min(...variants.map((v) => v.price));
+  }
   if (!Number.isFinite(price) || price < 0 || price > 100_000_000) {
     throw new AppError("Harga menu tidak valid", 400);
+  }
+  const costPrice =
+    body.costPrice === undefined || body.costPrice === null || body.costPrice === ""
+      ? 0
+      : Number(body.costPrice);
+  if (!Number.isFinite(costPrice) || costPrice < 0 || costPrice > 100_000_000) {
+    throw new AppError("Harga modal (HPP) tidak valid", 400);
   }
   const trackStock = Boolean(body.trackStock);
   const stock =
@@ -457,10 +530,17 @@ export function validateCreateMenuInput(
       ? validateBundleItems(body.bundleItems)
       : undefined;
 
+  const effectivePrice =
+    variants && variants.length > 0
+      ? Math.min(...variants.map((v) => v.price))
+      : Math.round(price);
+
   return {
     name,
     category,
-    price: Math.round(price),
+    price: effectivePrice,
+    costPrice: Math.round(costPrice),
+    variants,
     trackStock: bundleItems && bundleItems.length > 0 ? false : trackStock,
     stock: bundleItems && bundleItems.length > 0 ? 0 : Math.trunc(stock),
     sortOrder: sortOrder !== undefined ? Math.trunc(sortOrder) : undefined,
@@ -492,6 +572,22 @@ export function validateUpdateMenuInput(
       throw new AppError("Harga menu tidak valid", 400);
     }
     out.price = Math.round(price);
+  }
+  if (body.costPrice !== undefined) {
+    const costPrice =
+      body.costPrice === null || body.costPrice === ""
+        ? 0
+        : Number(body.costPrice);
+    if (!Number.isFinite(costPrice) || costPrice < 0 || costPrice > 100_000_000) {
+      throw new AppError("Harga modal (HPP) tidak valid", 400);
+    }
+    out.costPrice = Math.round(costPrice);
+  }
+  if (body.variants !== undefined) {
+    out.variants = validateMenuVariants(body.variants);
+    if (out.variants.length > 0) {
+      out.price = Math.min(...out.variants.map((v) => v.price));
+    }
   }
   if (body.trackStock !== undefined) {
     out.trackStock = Boolean(body.trackStock);

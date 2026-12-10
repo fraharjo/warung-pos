@@ -71,7 +71,7 @@
   - **Walk-in**: Pilih `Makan Sini` / `Bungkus`, nomor meja/nama pelanggan, dan catatan order.
   - **Ojol (Platform Delivery)**: Tab terpisah (jika `enableOjol` aktif) dengan daftar platform aktif (GoFood, GrabFood, ShopeeFood, atau custom) beserta markup harga otomatis atau harga khusus per platform.
 - **Katalog Menu & Keranjang**:
-  - Filter kategori, pencarian cepat, badge stok real-time (jika `enableStock` aktif), dan tampilan detail komponen isi untuk **Menu Paket (Combo)**.
+  - Filter kategori, pencarian cepat, badge stok real-time (jika `enableStock` aktif), **Varian Menu** (menu tanpa varian 1-tap langsung masuk keranjang; menu bervarian membuka popup cepat 1-tap pilih varian dengan baris keranjang terpisah per varian), dan tampilan detail komponen isi untuk **Menu Paket (Combo)**.
   - **Catatan Cepat (Quick Notes)**: Chip catatan 1-tap per item yang bisa dikustomisasi langsung.
 - **Pembayaran**:
   - Tunai (dengan tombol nominal cepat & hitung kembalian otomatis), QRIS (menampilkan gambar QRIS toko), dan Platform Ojol.
@@ -88,10 +88,10 @@
 - Admin dapat memantau riwayat shift, mencetak laporan tutup kasir termal, melakukan **Tutup Paksa**, dan menambahkan **Koreksi Audit Shift**.
 
 ### 4.4 Back-Office Admin (`/admin`)
-- **Laporan Penjualan**: Filter preset tanggal (`Hari Ini`, `7 Hari`, `30 Hari`, custom range), breakdown Tunai vs QRIS vs Platform Ojol (termasuk estimasi komisi & bersih), per-menu sales, jam tersibuk, **Export CSV** (UTF-8 BOM), dan **Kirim Laporan via Email** (ringkasan HTML + lampiran CSV).
+- **Laporan Penjualan**: Filter preset tanggal (`Hari Ini`, `7 Hari`, `30 Hari`, custom range), breakdown Tunai vs QRIS vs Platform Ojol (termasuk estimasi komisi & bersih), **Total Modal (HPP), Estimasi Laba Kotor, & Margin (%)** (khusus Admin, menggunakan snapshot `cost_price` saat transaksi), per-menu sales, jam tersibuk, **Export CSV** (UTF-8 BOM), dan **Kirim Laporan via Email** (ringkasan HTML + lampiran CSV).
 - **Stok Menu**: Pengaturan stok awal harian, restock, penyesuaian (*adjustment*), serta log riwayat pergerakan stok (`restock`, `sale`, `cancel`, `adjustment`). Dapat dinonaktifkan lewat flag `enableStock` (saat nonaktif, info stok pada setting menu paket disembunyikan agar tidak membingungkan).
 - **Riwayat Pesanan**: Pencarian, lihat ulang struk, dan pembatalan pesanan (*Admin-only*) dengan pengembalian stok otomatis.
-- **Menu & Harga**: CRUD menu, kategori, urutan menu (*reorder*), upload foto menu, harga khusus ojol, dan **Menu Paket (Combo)** yang otomatis memotong stok komponennya saat terjual.
+- **Menu & Harga**: CRUD menu, kategori, urutan menu (*reorder*), upload foto menu, **Harga Modal (HPP)** opsional dengan preview margin (termasuk tombol hitung otomatis dari komponen paket), **Varian Menu** (maks 10 varian pilih-1 per menu seperti *Regular / Large* beserta harga & HPP per varian), harga khusus ojol, dan **Menu Paket (Combo)** yang otomatis memotong stok komponennya saat terjual. Data HPP tidak pernah dikirim atau ditampilkan ke role Kasir.
 - **Pengaturan & Pengguna**:
   - Profil warung, upload logo & gambar QRIS, footer struk, toggle **Tiket Dapur**, toggle fitur (`enableShift`, `enableStock`, `enableOjol`), mode tutup shift, dan konfigurasi platform Ojol.
   - CRUD pengguna (`admin` / `kasir`), edit email pengguna, serta hapus akun dengan modal konfirmasi (data pesanan historis tetap aman tersimpan).
@@ -130,6 +130,6 @@
 
 ## 7. Roadmap Berikutnya (Backlog)
 
-1. **Varian Menu (Prioritas Tinggi):** Mendukung varian pilih-1 per menu (misal *Regular / Large*, *Es / Panas*, *Paha / Dada*) dengan harga per varian, tampilan cepat 2-tap di POS, dan pencetakan varian di struk & tiket dapur.
+1. **Topping / Add-on (Multi-Select):** Opsi tambahan berbayar yang bisa dipilih lebih dari satu per item (misal *+ Keju*, *+ Telur*, *+ Extra Shot*).
 2. **Ekspansi Super Admin (Kelompok #2 & #3):** Log aktivitas (*audit trail*) lintas toko, pengumuman/broadcast banner ke dashboard warung, dan ekspor laporan platform.
 3. **Notifikasi & Integrasi Lanjutan:** Webhook/notifikasi WhatsApp otomatis saat masa trial hampir habis dan dukungan printer Bluetooth ESC/POS langsung dari browser Android (Web Bluetooth).

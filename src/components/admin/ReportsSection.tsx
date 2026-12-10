@@ -175,6 +175,14 @@ export function ReportsSection({
     rows.push(["Total Omzet Kotor", report.totalRevenue]);
     rows.push(["Total Komisi Ojol", report.totalCommission]);
     rows.push(["Omzet Bersih", report.netRevenue]);
+    rows.push(["Total Modal (HPP)", report.totalCost ?? 0]);
+    rows.push(["Estimasi Laba Kotor", report.grossProfit ?? report.netRevenue]);
+    rows.push([
+      "Margin Laba Kotor (%)",
+      report.grossMarginPct !== null && report.grossMarginPct !== undefined
+        ? `${report.grossMarginPct}%`
+        : "-",
+    ]);
     rows.push(["Total Pesanan Selesai", report.totalOrders]);
     rows.push(["Pesanan Dibatalkan", report.cancelledOrders]);
     rows.push(["Rata-rata Nilai per Order", report.averageOrderValue]);
@@ -196,7 +204,15 @@ export function ReportsSection({
     }
     rows.push([]);
     rows.push(["REKAP PER MENU"]);
-    rows.push(["Menu", "Kategori", "Terjual", "Sisa Stok", "Total Penjualan"]);
+    rows.push([
+      "Menu",
+      "Kategori",
+      "Terjual",
+      "Sisa Stok",
+      "Total Penjualan",
+      "Total Modal (HPP)",
+      "Laba Kotor",
+    ]);
     for (const m of report.menuSales) {
       rows.push([
         m.menuName,
@@ -204,6 +220,8 @@ export function ReportsSection({
         m.quantitySold,
         m.trackStock ? m.currentStock : "-",
         m.totalRevenue,
+        m.totalCost ?? 0,
+        m.grossProfit ?? m.totalRevenue,
       ]);
     }
     if (report.dailyBreakdown.length > 0) {
@@ -445,6 +463,59 @@ export function ReportsSection({
         )}
       </div>
 
+      {/* Estimasi Laba Kotor (HPP) — tampil otomatis jika ada menu yang diisi HPP */}
+      {(report.totalCost ?? 0) > 0 && (
+        <div className="bg-white rounded-xl border border-emerald-200 p-4 sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">
+                Estimasi Laba Kotor (HPP)
+              </h3>
+              <p className="text-xs text-slate-600">
+                Dihitung dari Omzet Bersih dikurangi total Harga Modal (HPP) tiap item terjual.
+              </p>
+            </div>
+            {report.grossMarginPct !== null && report.grossMarginPct !== undefined && (
+              <span
+                className={`inline-flex items-center px-2.5 py-1 rounded-lg font-mono text-xs font-bold tabular-nums ${
+                  report.grossMarginPct >= 0
+                    ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
+                    : "bg-red-50 text-red-800 border border-red-200"
+                }`}
+              >
+                Margin {report.grossMarginPct}%
+              </span>
+            )}
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="rounded-lg bg-slate-50 border border-slate-200 px-3.5 py-2.5">
+              <div className="text-[11px] font-semibold text-slate-600">Omzet Bersih</div>
+              <div className="font-mono font-bold text-base text-slate-900 tabular-nums mt-0.5">
+                {formatRupiah(report.netRevenue)}
+              </div>
+            </div>
+            <div className="rounded-lg bg-slate-50 border border-slate-200 px-3.5 py-2.5">
+              <div className="text-[11px] font-semibold text-slate-600">Total Modal (HPP)</div>
+              <div className="font-mono font-bold text-base text-slate-800 tabular-nums mt-0.5">
+                {formatRupiah(report.totalCost ?? 0)}
+              </div>
+            </div>
+            <div className="rounded-lg bg-emerald-50 border border-emerald-200 px-3.5 py-2.5">
+              <div className="text-[11px] font-semibold text-emerald-800">
+                Estimasi Laba Kotor
+              </div>
+              <div
+                className={`font-mono font-extrabold text-base tabular-nums mt-0.5 ${
+                  (report.grossProfit ?? 0) >= 0 ? "text-emerald-900" : "text-red-700"
+                }`}
+              >
+                {formatRupiah(report.grossProfit ?? 0)}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* KPI Strip — Clean Square-style flat bordered summary */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
         <div className="bg-white rounded-xl border border-slate-200 p-5">
@@ -678,6 +749,11 @@ export function ReportsSection({
                   <div className="text-xs font-mono text-slate-700 tabular-nums mt-0.5">
                     Terjual: <strong>{item.quantitySold}</strong>
                   </div>
+                  {(item.totalCost ?? 0) > 0 && (
+                    <div className="text-[11px] font-mono text-emerald-800 font-semibold tabular-nums mt-0.5">
+                      Laba: {formatRupiah(item.grossProfit ?? 0)}
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -715,6 +791,12 @@ export function ReportsSection({
                 <th className="px-5 py-3 text-right">Terjual</th>
                 {enableStock && <th className="px-5 py-3 text-right">Sisa Stok</th>}
                 <th className="px-5 py-3 text-right">Total Penjualan</th>
+                {(report.totalCost ?? 0) > 0 && (
+                  <>
+                    <th className="px-5 py-3 text-right">Modal (HPP)</th>
+                    <th className="px-5 py-3 text-right">Laba Kotor</th>
+                  </>
+                )}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
@@ -755,6 +837,20 @@ export function ReportsSection({
                   <td className="px-5 py-3.5 text-right font-mono font-bold text-blue-700 tabular-nums">
                     {formatRupiah(item.totalRevenue)}
                   </td>
+                  {(report.totalCost ?? 0) > 0 && (
+                    <>
+                      <td className="px-5 py-3.5 text-right font-mono text-slate-600 tabular-nums">
+                        {(item.totalCost ?? 0) > 0
+                          ? formatRupiah(item.totalCost ?? 0)
+                          : "—"}
+                      </td>
+                      <td className="px-5 py-3.5 text-right font-mono font-bold text-emerald-800 tabular-nums">
+                        {(item.totalCost ?? 0) > 0
+                          ? formatRupiah(item.grossProfit ?? 0)
+                          : "—"}
+                      </td>
+                    </>
+                  )}
                 </tr>
               ))}
             </tbody>

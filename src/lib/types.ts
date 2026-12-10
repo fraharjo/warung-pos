@@ -181,11 +181,19 @@ export interface MenuBundleItem {
   quantity: number;
 }
 
+export interface MenuVariant {
+  name: string;
+  price: number;
+  costPrice?: number;
+}
+
 export interface Menu {
   id: number;
   name: string;
   category: MenuCategory;
   price: number;
+  costPrice?: number;
+  variants?: MenuVariant[];
   trackStock: boolean;
   stock: number;
   dailyOpeningStock?: number;
@@ -206,6 +214,7 @@ export interface OrderItem {
   menuName: string;
   category: MenuCategory;
   price: number;
+  costPrice?: number;
   quantity: number;
   subtotal: number;
   notes?: string;
@@ -271,6 +280,8 @@ export interface MenuSalesSummary {
   currentStock: number;
   quantitySold: number;
   totalRevenue: number;
+  totalCost: number;
+  grossProfit: number;
 }
 
 export interface ChannelSalesSummary {
@@ -322,6 +333,9 @@ export interface SalesReport {
   platformOrders: number;
   totalCommission: number;
   netRevenue: number;
+  totalCost: number;
+  grossProfit: number;
+  grossMarginPct: number | null;
   channelBreakdown: ChannelSalesSummary[];
   menuSales: MenuSalesSummary[];
   dailyBreakdown: DailySalesPoint[];
@@ -337,6 +351,7 @@ export interface CreateOrderInput {
   items: Array<{
     menuId: number;
     quantity: number;
+    variantName?: string;
     notes?: string;
   }>;
 }
@@ -345,6 +360,8 @@ export interface CreateMenuInput {
   name: string;
   category: MenuCategory;
   price: number;
+  costPrice?: number;
+  variants?: MenuVariant[];
   trackStock: boolean;
   stock?: number;
   sortOrder?: number;
@@ -357,6 +374,8 @@ export interface UpdateMenuInput {
   name?: string;
   category?: MenuCategory;
   price?: number;
+  costPrice?: number;
+  variants?: MenuVariant[];
   trackStock?: boolean;
   isActive?: boolean;
   isArchived?: boolean;

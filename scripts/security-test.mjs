@@ -183,6 +183,15 @@ async function main() {
       assert(r.status === 403, `Kasir akses GET ${ep} ditolak`, `HTTP ${r.status}`);
     }
 
+    const kasirMenus = await api("/api/menus", { cookie: kasirCookie });
+    const hasLeakedCost = (kasirMenus.json?.menus ?? []).some(
+      (m) => m.costPrice !== undefined
+    );
+    assert(
+      kasirMenus.status === 200 && !hasLeakedCost,
+      "Kasir tidak menerima data HPP (costPrice) di GET /api/menus"
+    );
+
     const adminLogin = await api("/api/auth/login", {
       method: "POST",
       body: { username: "admin", password: "admin123" },

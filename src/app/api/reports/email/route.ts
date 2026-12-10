@@ -101,6 +101,8 @@ export async function POST(request: Request) {
       ["Periode", periodLabel],
       ["Total Omzet Kotor", report.totalRevenue],
       ["Omzet Bersih", report.netRevenue],
+      ["Total Modal (HPP)", report.totalCost ?? 0],
+      ["Estimasi Laba Kotor", report.grossProfit ?? report.netRevenue],
       ["Total Transaksi Selesai", report.totalOrders],
       ["Transaksi Dibatalkan", report.cancelledOrders],
       ["Rata-rata per Transaksi", report.averageOrderValue],
@@ -109,7 +111,7 @@ export async function POST(request: Request) {
       ["Ojol / Platform", report.platformRevenue],
       [],
       ["PENJUALAN PER MENU"],
-      ["Menu", "Kategori", "Terjual", "Total Penjualan"],
+      ["Menu", "Kategori", "Terjual", "Total Penjualan", "Total Modal (HPP)", "Laba Kotor"],
     ];
     for (const m of report.menuSales) {
       rows.push([
@@ -117,6 +119,8 @@ export async function POST(request: Request) {
         getCatLabel(m.category),
         m.quantitySold,
         m.totalRevenue,
+        m.totalCost ?? 0,
+        m.grossProfit ?? m.totalRevenue,
       ]);
     }
     const csvContent =
@@ -158,6 +162,18 @@ export async function POST(request: Request) {
               <td style="padding: 10px 14px; border-bottom: 1px solid #e2e8f0; font-size: 13px; color: #475569;">Omzet Bersih (setelah komisi)</td>
               <td style="padding: 10px 14px; border-bottom: 1px solid #e2e8f0; text-align: right; font-family: monospace; font-weight: 600;">${escapeHtml(formatRupiah(report.netRevenue))}</td>
             </tr>
+            ${
+              (report.totalCost ?? 0) > 0
+                ? `<tr>
+              <td style="padding: 10px 14px; border-bottom: 1px solid #e2e8f0; font-size: 13px; color: #475569;">Total Modal (HPP)</td>
+              <td style="padding: 10px 14px; border-bottom: 1px solid #e2e8f0; text-align: right; font-family: monospace;">${escapeHtml(formatRupiah(report.totalCost ?? 0))}</td>
+            </tr>
+            <tr>
+              <td style="padding: 10px 14px; border-bottom: 1px solid #e2e8f0; font-size: 13px; font-weight: 600; color: #065f46;">Estimasi Laba Kotor${report.grossMarginPct !== null && report.grossMarginPct !== undefined ? ` (${report.grossMarginPct}%)` : ""}</td>
+              <td style="padding: 10px 14px; border-bottom: 1px solid #e2e8f0; text-align: right; font-family: monospace; font-weight: 700; color: #065f46;">${escapeHtml(formatRupiah(report.grossProfit ?? 0))}</td>
+            </tr>`
+                : ""
+            }
             <tr>
               <td style="padding: 10px 14px; border-bottom: 1px solid #e2e8f0; font-size: 13px; color: #475569;">Transaksi Selesai / Batal</td>
               <td style="padding: 10px 14px; border-bottom: 1px solid #e2e8f0; text-align: right; font-family: monospace;">${report.totalOrders} selesai · ${report.cancelledOrders} batal</td>

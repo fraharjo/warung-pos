@@ -36,8 +36,14 @@ export async function GET(request: Request) {
       status: statusParam,
       limit,
     });
+    const safeOrders = isAdminLike
+      ? orders
+      : orders.map((o) => ({
+          ...o,
+          items: o.items.map((it) => ({ ...it, costPrice: undefined })),
+        }));
 
-    return NextResponse.json({ orders, dateFrom, dateTo });
+    return NextResponse.json({ orders: safeOrders, dateFrom, dateTo });
   } catch (err) {
     return handleApiError(err);
   }

@@ -29,11 +29,21 @@ export default async function PosPage() {
         ])
       : [null, null];
 
+  const safeMenus = menus.map((m) => ({
+    ...m,
+    costPrice: undefined,
+    variants: m.variants?.map((v) => ({ name: v.name, price: v.price })),
+  }));
+  const safeOrders = todayOrders.map((o) => ({
+    ...o,
+    items: o.items.map((it) => ({ ...it, costPrice: undefined })),
+  }));
+
   return (
     <PosClient
       user={session}
-      initialMenus={menus}
-      initialOrders={todayOrders}
+      initialMenus={safeMenus}
+      initialOrders={safeOrders}
       initialCategories={categories}
       initialActiveShift={activeShift}
       initialLastClosedShift={lastClosedShift}

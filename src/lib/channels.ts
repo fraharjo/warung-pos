@@ -34,11 +34,18 @@ export function computeChannelPrice(
 export function getMenuChannelPrice(
   menu: { price: number; platformPrices?: Record<string, number> },
   channel: string,
-  markupPct: number
+  markupPct: number,
+  variantPrice?: number
 ): number {
-  if (!channel || channel === DIRECT_CHANNEL) return menu.price;
-  const override = menu.platformPrices?.[channel];
-  return computeChannelPrice(menu.price, markupPct, override);
+  const basePrice =
+    typeof variantPrice === "number" && Number.isFinite(variantPrice)
+      ? variantPrice
+      : menu.price;
+  if (!channel || channel === DIRECT_CHANNEL) return basePrice;
+  // Platform price overrides apply to base menu price; variants use platform markupPct
+  const override =
+    variantPrice === undefined ? menu.platformPrices?.[channel] : undefined;
+  return computeChannelPrice(basePrice, markupPct, override);
 }
 
 export function paymentLabel(

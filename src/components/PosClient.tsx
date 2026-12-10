@@ -47,6 +47,7 @@ import type {
   CategoryItem,
   CreateOrderInput,
   Menu,
+  MenuVariant,
   Order,
   PaymentMethod,
   SessionUser,
@@ -74,8 +75,23 @@ interface PosClientProps {
 }
 
 interface CartEntry {
+  key: string;
   menu: Menu;
+  variant?: MenuVariant;
   quantity: number;
+}
+
+function makeCartKey(menuId: number, variantName?: string): string {
+  return variantName ? `${menuId}::${variantName}` : String(menuId);
+}
+
+function parseCartKey(key: string): { menuId: number; variantName?: string } {
+  const sepIdx = key.indexOf("::");
+  if (sepIdx === -1) return { menuId: Number(key) };
+  return {
+    menuId: Number(key.slice(0, sepIdx)),
+    variantName: key.slice(sepIdx + 2) || undefined,
+  };
 }
 
 type DiningMode = "dine_in" | "takeaway";
@@ -86,11 +102,11 @@ interface ItemNoteState {
 }
 
 interface DraftSnapshot {
-  cart: Record<number, number>;
+  cart: Record<string, number>;
   diningMode: DiningMode;
   selectedChips: string[];
   tableNumber?: string;
-  itemNotes?: Record<number, ItemNoteState>;
+  itemNotes?: Record<string, ItemNoteState>;
   customerName: string;
   notes: string;
   paymentMethod: PaymentMethod;
@@ -204,7 +220,7 @@ export function PosClient({
   const [searchQuery, setSearchQuery] = useState("");
 
   // Cart & Warung Order state
-  const [cart, setCart] = useState<Record<number, number>>({});
+  const [cart, setCart] = useState<Record<string, number>>({});
   const [diningMode, setDiningMode] = useState<DiningMode>("dine_in");
   const [quickNotes, setQuickNotes] = useState<string[]>(
     settings.quickNotes && settings.quickNotes.length > 0
@@ -214,8 +230,12 @@ export function PosClient({
   const [savingQuickNotes, setSavingQuickNotes] = useState(false);
   const [selectedChips, setSelectedChips] = useState<string[]>([]);
   const [tableNumber, setTableNumber] = useState("");
-  const [itemNotes, setItemNotes] = useState<Record<number, ItemNoteState>>({});
-  const [noteModalMenu, setNoteModalMenu] = useState<Menu | null>(null);
+  const [itemNotes, setItemNotes] = useState<Record<string, ItemNoteState>>({});
+  const [noteModalTarget, setNoteModalTarget] = useState<{
+    key: string;
+    label: string;
+  } | null>(null);
+  const [variantPickerMenu, setVariantPickerMenu] = useState<Menu | null>(null);
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [customerName, setCustomerName] = useState("");
   const [notes, setNotes] = useState("");
@@ -331,16 +351,22 @@ export function PosClient({
       if (raw) {
         const parsed = JSON.parse(raw) as Partial<DraftSnapshot>;
         if (parsed.cart && typeof parsed.cart === "object") {
-          const validCart: Record<number, number> = {};
-          for (const [idStr, qty] of Object.entries(parsed.cart)) {
-            const id = Number(idStr);
+          const validCart: Record<string, number> = {};
+          for (const [keyStr, qty] of Object.entries(parsed.cart)) {
+            const { menuId: id, variantName } = parseCartKey(keyStr);
             const menu = initialMenus.find((m) => m.id === id);
             if (menu && typeof qty === "number" && qty > 0) {
+              const variants = menu.variants ?? [];
+              if (variants.length > 0) {
+                if (!variantName || !variants.some((v) => v.name === variantName)) {
+                  continue;
+                }
+              }
               const clamped =
                 stockEnabled && menu.trackStock
                   ? Math.min(qty, Math.max(0, menu.stock))
                   : qty;
-              if (clamped > 0) validCart[id] = clamped;
+              if (clamped > 0) validCart[makeCartKey(id, variantName)] = clamped;
             }
           }
           setCart(validCart);
@@ -601,13 +627,26 @@ export function PosClient({
 
   const cartEntries: CartEntry[] = useMemo(() => {
     const entries: CartEntry[] = [];
-    for (const [menuIdStr, qty] of Object.entries(cart)) {
+    for (const [key, qty] of Object.entries(cart)) {
       if (qty <= 0) continue;
-      const menu = menus.find((m) => m.id === Number(menuIdStr));
-      if (menu) entries.push({ menu, quantity: qty });
+      const { menuId, variantName } = parseCartKey(key);
+      const menu = menus.find((m) => m.id === menuId);
+      if (!menu) continue;
+      const variant = variantName
+        ? (menu.variants ?? []).find((v) => v.name === variantName)
+        : undefined;
+      entries.push({ key, menu, variant, quantity: qty });
     }
     return entries;
   }, [cart, menus]);
+
+  const menuQtyInCart = useMemo(() => {
+    const map = new Map<number, number>();
+    for (const entry of cartEntries) {
+      map.set(entry.menu.id, (map.get(entry.menu.id) ?? 0) + entry.quantity);
+    }
+    return map;
+  }, [cartEntries]);
 
   const totalItems = useMemo(
     () => cartEntries.reduce((sum, e) => sum + e.quantity, 0),
@@ -626,7 +665,8 @@ export function PosClient({
       cartEntries.reduce(
         (sum, e) =>
           sum +
-          getMenuChannelPrice(e.menu, channel, activeMarkupPct) * e.quantity,
+          getMenuChannelPrice(e.menu, channel, activeMarkupPct, e.variant?.price) *
+            e.quantity,
         0
       ),
     [cartEntries, channel, activeMarkupPct]
@@ -641,15 +681,30 @@ export function PosClient({
     [totalAmount]
   );
 
-  function addToCart(menu: Menu) {
-    const currentQty = cart[menu.id] ?? 0;
+  function handleMenuCardClick(menu: Menu) {
+    if ((menu.variants ?? []).length > 0) {
+      const eff = getEffectiveStock(menu);
+      if (eff.tracked && eff.stock <= 0) {
+        showToast("error", `Stok ${menu.name} sedang habis`);
+        return;
+      }
+      setVariantPickerMenu(menu);
+      return;
+    }
+    addToCart(menu);
+  }
+
+  function addToCart(menu: Menu, variant?: MenuVariant) {
+    const key = makeCartKey(menu.id, variant?.name);
+    const currentKeyQty = cart[key] ?? 0;
+    const totalMenuQty = menuQtyInCart.get(menu.id) ?? 0;
     const eff = getEffectiveStock(menu);
     if (eff.tracked) {
       if (eff.stock <= 0) {
         showToast("error", `Stok ${menu.name} sedang habis`);
         return;
       }
-      if (currentQty >= eff.stock) {
+      if (totalMenuQty >= eff.stock) {
         showToast(
           "error",
           `Maksimal stok ${menu.name} tersedia: ${eff.stock} porsi`
@@ -657,29 +712,30 @@ export function PosClient({
         return;
       }
     }
-    setCart((prev) => ({ ...prev, [menu.id]: currentQty + 1 }));
+    setCart((prev) => ({ ...prev, [key]: currentKeyQty + 1 }));
   }
 
-  function updateCartQty(menu: Menu, delta: number) {
-    const currentQty = cart[menu.id] ?? 0;
+  function updateCartQty(entry: CartEntry, delta: number) {
+    const currentQty = cart[entry.key] ?? 0;
     const nextQty = currentQty + delta;
     if (nextQty <= 0) {
       setCart((prev) => {
         const copy = { ...prev };
-        delete copy[menu.id];
+        delete copy[entry.key];
         return copy;
       });
       return;
     }
-    const eff = getEffectiveStock(menu);
-    if (eff.tracked && nextQty > eff.stock) {
+    const totalMenuQty = menuQtyInCart.get(entry.menu.id) ?? 0;
+    const eff = getEffectiveStock(entry.menu);
+    if (delta > 0 && eff.tracked && totalMenuQty + delta > eff.stock) {
       showToast(
         "error",
-        `Stok ${menu.name} tersisa ${eff.stock} porsi`
+        `Stok ${entry.menu.name} tersisa ${eff.stock} porsi`
       );
       return;
     }
-    setCart((prev) => ({ ...prev, [menu.id]: nextQty }));
+    setCart((prev) => ({ ...prev, [entry.key]: nextQty }));
   }
 
   async function persistQuickNotes(nextNotes: string[]) {
@@ -799,7 +855,8 @@ export function PosClient({
       items: cartEntries.map((entry) => ({
         menuId: entry.menu.id,
         quantity: entry.quantity,
-        notes: formatItemNoteText(itemNotes[entry.menu.id]) || undefined,
+        variantName: entry.variant?.name,
+        notes: formatItemNoteText(itemNotes[entry.key]) || undefined,
       })),
     };
 
@@ -833,18 +890,21 @@ export function PosClient({
           const unitPrice = getMenuChannelPrice(
             entry.menu,
             channel,
-            activeMarkupPct
+            activeMarkupPct,
+            entry.variant?.price
           );
           return {
             id: -(idx + 1),
             orderId: -Date.now(),
             menuId: entry.menu.id,
-            menuName: entry.menu.name,
+            menuName: entry.variant
+              ? `${entry.menu.name} (${entry.variant.name})`
+              : entry.menu.name,
             category: entry.menu.category,
             price: unitPrice,
             quantity: entry.quantity,
             subtotal: unitPrice * entry.quantity,
-            notes: formatItemNoteText(itemNotes[entry.menu.id]) || undefined,
+            notes: formatItemNoteText(itemNotes[entry.key]) || undefined,
           };
         }),
       };
@@ -1452,7 +1512,7 @@ export function PosClient({
             ) : (
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                 {filteredMenus.map((menu) => {
-                  const qtyInCart = cart[menu.id] ?? 0;
+                  const qtyInCart = menuQtyInCart.get(menu.id) ?? 0;
                   const eff = getEffectiveStock(menu);
                   const remaining = eff.tracked
                     ? Math.max(0, eff.stock - qtyInCart)
@@ -1464,10 +1524,15 @@ export function PosClient({
                   const tag = getMenuTag(menu, categoryMap);
                   const hasPhoto = Boolean(menu.imageUrl);
                   const bundleSummary = formatBundleSummary(menu);
+                  const variants = menu.variants ?? [];
+                  const hasVariants = variants.length > 0;
                   const displayPrice = getMenuChannelPrice(
                     menu,
                     channel,
-                    activeMarkupPct
+                    activeMarkupPct,
+                    hasVariants
+                      ? Math.min(...variants.map((v) => v.price))
+                      : undefined
                   );
 
                   return (
@@ -1475,7 +1540,7 @@ export function PosClient({
                       key={menu.id}
                       type="button"
                       disabled={outOfStock}
-                      onClick={() => addToCart(menu)}
+                      onClick={() => handleMenuCardClick(menu)}
                       className={`group relative overflow-hidden text-left rounded-xl p-4 border transition flex flex-col justify-between min-h-[148px] lg:min-h-[176px] ${
                         outOfStock
                           ? hasPhoto
@@ -1547,6 +1612,16 @@ export function PosClient({
                           {menu.name}
                         </h2>
 
+                        {hasVariants && (
+                          <p
+                            className={`text-[11px] font-semibold mt-1 truncate ${
+                              hasPhoto ? "text-violet-200" : "text-violet-700"
+                            }`}
+                          >
+                            {variants.length} varian · {variants.map((v) => v.name).join(" / ")}
+                          </p>
+                        )}
+
                         {bundleSummary && (
                           <p
                             title={bundleSummary}
@@ -1595,6 +1670,11 @@ export function PosClient({
                               : "text-slate-900"
                           }`}
                         >
+                          {hasVariants && (
+                            <span className="text-[11px] font-sans font-normal opacity-80 mr-1">
+                              Mulai
+                            </span>
+                          )}
                           {formatRupiah(displayPrice)}
                         </span>
                         {!outOfStock && (
@@ -1853,13 +1933,18 @@ export function PosClient({
                   </p>
                 </div>
               ) : (
-                cartEntries.map(({ menu, quantity }) => {
+                cartEntries.map((entry) => {
+                  const { key: entryKey, menu, variant, quantity } = entry;
+                  const displayName = variant
+                    ? `${menu.name} (${variant.name})`
+                    : menu.name;
                   const unitPrice = getMenuChannelPrice(
                     menu,
                     channel,
-                    activeMarkupPct
+                    activeMarkupPct,
+                    variant?.price
                   );
-                  const noteEntry = itemNotes[menu.id];
+                  const noteEntry = itemNotes[entryKey];
                   const activeChips = noteEntry?.chips ?? [];
                   const activeCustom = noteEntry?.custom?.trim() ?? "";
                   const catLabel = (
@@ -1870,7 +1955,7 @@ export function PosClient({
                   const bundleSummary = formatBundleSummary(menu);
 
                   return (
-                    <div key={menu.id} className="py-3.5 space-y-2">
+                    <div key={entryKey} className="py-3.5 space-y-2">
                       <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
                         {catLabel}
                       </div>
@@ -1878,6 +1963,11 @@ export function PosClient({
                         <div className="min-w-0 flex-1">
                           <div className="font-bold text-sm text-slate-900 leading-snug">
                             {menu.name}
+                            {variant && (
+                              <span className="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded bg-violet-50 text-violet-800 text-[11px] font-bold align-middle">
+                                {variant.name}
+                              </span>
+                            )}
                           </div>
                           {bundleSummary && (
                             <div className="text-[11px] text-slate-500 leading-snug mt-0.5">
@@ -1899,7 +1989,7 @@ export function PosClient({
                         <div className="flex items-center gap-1.5 shrink-0">
                           <button
                             type="button"
-                            onClick={() => updateCartQty(menu, -1)}
+                            onClick={() => updateCartQty(entry, -1)}
                             className={`w-9 h-9 rounded-lg border flex items-center justify-center transition cursor-pointer ${
                               quantity === 1
                                 ? "border-slate-300 bg-white text-red-600 hover:bg-red-50 hover:border-red-300"
@@ -1907,8 +1997,8 @@ export function PosClient({
                             }`}
                             aria-label={
                               quantity === 1
-                                ? `Hapus ${menu.name} dari keranjang`
-                                : `Kurangi ${menu.name}`
+                                ? `Hapus ${displayName} dari keranjang`
+                                : `Kurangi ${displayName}`
                             }
                           >
                             {quantity === 1 ? (
@@ -1922,9 +2012,9 @@ export function PosClient({
                           </span>
                           <button
                             type="button"
-                            onClick={() => updateCartQty(menu, 1)}
+                            onClick={() => updateCartQty(entry, 1)}
                             className="w-9 h-9 rounded-lg border border-slate-300 bg-white hover:bg-blue-50 hover:border-blue-700 flex items-center justify-center text-blue-700 transition cursor-pointer"
-                            aria-label={`Tambah ${menu.name}`}
+                            aria-label={`Tambah ${displayName}`}
                           >
                             <Plus className="w-4 h-4" />
                           </button>
@@ -1943,20 +2033,20 @@ export function PosClient({
                               type="button"
                               onClick={() =>
                                 setItemNotes((prev) => {
-                                  const cur = prev[menu.id] ?? {
+                                  const cur = prev[entryKey] ?? {
                                     chips: [],
                                     custom: "",
                                   };
                                   return {
                                     ...prev,
-                                    [menu.id]: {
+                                    [entryKey]: {
                                       ...cur,
                                       chips: cur.chips.filter((c) => c !== chip),
                                     },
                                   };
                                 })
                               }
-                              aria-label={`Hapus catatan ${chip} dari ${menu.name}`}
+                              aria-label={`Hapus catatan ${chip} dari ${displayName}`}
                               className="p-0.5 rounded-full hover:bg-blue-200/70 cursor-pointer"
                             >
                               <X className="w-3 h-3" />
@@ -1972,17 +2062,17 @@ export function PosClient({
                               type="button"
                               onClick={() =>
                                 setItemNotes((prev) => {
-                                  const cur = prev[menu.id] ?? {
+                                  const cur = prev[entryKey] ?? {
                                     chips: [],
                                     custom: "",
                                   };
                                   return {
                                     ...prev,
-                                    [menu.id]: { ...cur, custom: "" },
+                                    [entryKey]: { ...cur, custom: "" },
                                   };
                                 })
                               }
-                              aria-label={`Hapus catatan tambahan dari ${menu.name}`}
+                              aria-label={`Hapus catatan tambahan dari ${displayName}`}
                               className="p-0.5 rounded-full hover:bg-blue-200/70 cursor-pointer"
                             >
                               <X className="w-3 h-3" />
@@ -1991,7 +2081,9 @@ export function PosClient({
                         )}
                         <button
                           type="button"
-                          onClick={() => setNoteModalMenu(menu)}
+                          onClick={() =>
+                            setNoteModalTarget({ key: entryKey, label: displayName })
+                          }
                           className="inline-flex items-center px-2.5 py-0.5 rounded-full border border-dashed border-slate-300 hover:border-blue-600 hover:bg-blue-50/40 text-xs font-semibold text-blue-700 transition cursor-pointer"
                         >
                           + Catatan
@@ -2374,28 +2466,105 @@ export function PosClient({
         </div>
       )}
 
+      {/* Variant Picker Modal (1-tap add to cart) */}
+      {variantPickerMenu && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-4"
+          onClick={() => setVariantPickerMenu(null)}
+          role="presentation"
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Pilih varian ${variantPickerMenu.name}`}
+            className="w-full max-w-sm bg-white rounded-2xl shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200">
+              <div className="min-w-0">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-violet-700">
+                  Pilih Varian
+                </p>
+                <h3 className="text-base font-bold text-slate-900 truncate">
+                  {variantPickerMenu.name}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setVariantPickerMenu(null)}
+                aria-label="Tutup pilihan varian"
+                className="w-9 h-9 rounded-lg flex items-center justify-center text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 space-y-2 max-h-[65vh] overflow-y-auto">
+              {(variantPickerMenu.variants ?? []).map((v) => {
+                const vPrice = getMenuChannelPrice(
+                  variantPickerMenu,
+                  channel,
+                  activeMarkupPct,
+                  v.price
+                );
+                const vQty =
+                  cart[makeCartKey(variantPickerMenu.id, v.name)] ?? 0;
+                return (
+                  <button
+                    key={v.name}
+                    type="button"
+                    onClick={() => {
+                      addToCart(variantPickerMenu, v);
+                      setVariantPickerMenu(null);
+                    }}
+                    className={`w-full min-h-[52px] px-4 py-3 rounded-xl border text-left flex items-center justify-between gap-3 transition cursor-pointer active:scale-[0.99] ${
+                      vQty > 0
+                        ? "border-blue-600 bg-blue-50/70 hover:bg-blue-50"
+                        : "border-slate-200 bg-white hover:border-blue-600 hover:bg-slate-50"
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="font-bold text-sm text-slate-900 truncate">
+                        {v.name}
+                      </span>
+                      {vQty > 0 && (
+                        <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-blue-700 text-white text-[11px] font-mono font-bold tabular-nums">
+                          {vQty}×
+                        </span>
+                      )}
+                    </div>
+                    <span className="font-mono font-bold text-sm text-slate-900 tabular-nums shrink-0">
+                      {formatRupiah(vPrice)}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Per-Item Note Modal */}
       <ItemNoteModal
-        open={noteModalMenu !== null}
-        menuName={noteModalMenu?.name ?? ""}
+        open={noteModalTarget !== null}
+        menuName={noteModalTarget?.label ?? ""}
         initialChips={
-          noteModalMenu ? itemNotes[noteModalMenu.id]?.chips ?? [] : []
+          noteModalTarget ? itemNotes[noteModalTarget.key]?.chips ?? [] : []
         }
         initialCustomNote={
-          noteModalMenu ? itemNotes[noteModalMenu.id]?.custom ?? "" : ""
+          noteModalTarget ? itemNotes[noteModalTarget.key]?.custom ?? "" : ""
         }
         quickNotes={quickNotes}
         savingQuickNotes={savingQuickNotes}
         onPersistQuickNotes={persistQuickNotes}
         onResetQuickNotes={() => persistQuickNotes(DEFAULT_QUICK_NOTE_CHIPS)}
-        onClose={() => setNoteModalMenu(null)}
+        onClose={() => setNoteModalTarget(null)}
         onSave={(chips, custom) => {
-          if (!noteModalMenu) return;
+          if (!noteModalTarget) return;
           setItemNotes((prev) => ({
             ...prev,
-            [noteModalMenu.id]: { chips, custom },
+            [noteModalTarget.key]: { chips, custom },
           }));
-          setNoteModalMenu(null);
+          setNoteModalTarget(null);
         }}
       />
 
@@ -2412,10 +2581,15 @@ export function PosClient({
         parsedCash={parsedCash}
         changeAmount={changeAmount}
         quickCashOptions={quickCashOptions}
-        cartEntries={cartEntries.map(({ menu, quantity }) => ({
-          menu,
+        cartEntries={cartEntries.map(({ menu, variant, quantity }) => ({
+          menu: variant ? { ...menu, name: `${menu.name} (${variant.name})` } : menu,
           quantity,
-          unitPrice: getMenuChannelPrice(menu, channel, activeMarkupPct),
+          unitPrice: getMenuChannelPrice(
+            menu,
+            channel,
+            activeMarkupPct,
+            variant?.price
+          ),
         }))}
         qrisImage={settings.qrisImage ?? ""}
         submitting={submitting}
